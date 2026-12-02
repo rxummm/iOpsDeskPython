@@ -8,13 +8,15 @@
 """
 
 import io
+from typing import Annotated
 
 import openpyxl
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.errors import BusinessException, ErrorCode, get_error_code_registry
 from app.core.namespace import EFFECTIVE_ACCESS_CACHE, MENUS_CACHE, USER_GROUPS_CACHE
+from app.core.pagination import paginate
 from app.core.serde import fmt_datetime
 from app.repo import access_data as repo
 from app.repo import tables as table_repo
@@ -74,12 +76,21 @@ class ApproverPayload(BaseModel):
 
 # ---------------------------------------------------------------- 配置
 
+def _invalidate_menu_caches() -> None:
+    """菜单结构变化后必须清理求值缓存（H5）。
+
+    此前只有 `/permissions/reload` 会清，菜单增删改后求值器最多 5 分钟仍用旧快照：
+    删掉的菜单仍能通过 require_can_use，新增菜单对所有人不可见。
+    """
+    MENUS_CACHE.clear()
+    EFFECTIVE_ACCESS_CACHE.clear()
+    USER_GROUPS_CACHE.clear()
+
+
 @router.post("/permissions/reload")
 def reload_permissions(request: Request):
     require_can_use(request, _SYSTEM_KEY)
-    EFFECTIVE_ACCESS_CACHE.clear()
-    MENUS_CACHE.clear()
-    USER_GROUPS_CACHE.clear()
+    _invalidate_menu_caches()
     return {"code": 0, "message": "success", "data": None}
 
 
@@ -129,9 +140,10 @@ def create_menu(request: Request, payload: MenuPayload):
     if payload.menuKey.strip().upper() in existing_keys:
         raise BusinessException(ErrorCode.BAD_REQUEST, "menuKey 已存在")
     try:
-        table_repo.insert_menu(payload.dict(), existing_keys)
+        table_repo.insert_menu(payload.model_dump(), existing_keys)
     except ValueError as exc:
         raise BusinessException(ErrorCode.BAD_REQUEST, str(exc))
+    _invalidate_menu_caches()
     return {"code": 0, "message": "success", "data": None}
 
 
@@ -140,9 +152,10 @@ def update_menu(menu_key: str, request: Request, payload: MenuPayload):
     require_can_use(request, _SYSTEM_KEY)
     payload.menuKey = menu_key
     _validate_menu_payload(payload, check_parent=False)
-    updated = table_repo.update_menu(menu_key, payload.dict())
+    updated = table_repo.update_menu(menu_key, payload.model_dump())
     if not updated:
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND, "菜单不存在")
+    _invalidate_menu_caches()
     return {"code": 0, "message": "success", "data": None}
 
 
@@ -154,10 +167,11 @@ def delete_menu(menu_key: str, request: Request):
         raise BusinessException(ErrorCode.BAD_REQUEST, "固定根节点不允许被删除")
     if table_repo.count_menu_children(key) > 0:
         raise BusinessException(ErrorCode.BAD_REQUEST, "存在子节点，请先删除子节点")
-    count = table_repo.delete_menu(key)
+    # 菜单与授权同一事务删除（M8），随后失效求值缓存（H5）
+    count = table_repo.delete_menu_cascade(key)
     if count <= 0:
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND, "菜单不存在")
-    table_repo.grant_related_to_menu(key)
+    _invalidate_menu_caches()
     return {"code": 0, "message": "success", "data": None}
 
 
@@ -197,6 +211,8 @@ def sync_routes(request: Request, payload: list[RouteSyncItem]):
         table_repo.insert_menu(menu, list(existing_keys) + [key])
         existing_keys.add(key)
         created += 1
+    if created:
+        _invalidate_menu_caches()
     return {"code": 0, "message": "success", "data": created}
 
 
@@ -248,7 +264,7 @@ def _to_approver_vo(row: repo.AccessApproverRow) -> dict:
     }
 
 
-def _validate_grant(subject_type: str, subject_id: str, menu_key: str, cap: str) -> None:
+def _validate_grant(subject_type: str, subject_id: str, menu_key: str, cap: str, menu=None) -> None:
     stype = (subject_type or "").strip().upper()
     key = (menu_key or "").strip().upper()
     capability = (cap or "").strip().upper()
@@ -259,7 +275,8 @@ def _validate_grant(subject_type: str, subject_id: str, menu_key: str, cap: str)
         raise BusinessException(ErrorCode.BAD_REQUEST, "subjectId 不能为空")
     if capability not in _ALLOWED_CAP[stype]:
         raise BusinessException(ErrorCode.BAD_REQUEST, f"{stype} 不允许赋权 {capability}")
-    menu = table_repo.find_menu_by_key(key)
+    if menu is None:
+        menu = table_repo.find_menu_by_key(key)
     if menu is None or not menu.is_active:
         raise BusinessException(ErrorCode.BAD_REQUEST, f"菜单 {menu_key} 不存在或不可用")
     if (menu.menu_type or "").strip().upper() == "DIR":
@@ -298,19 +315,27 @@ def batch_grants(request: Request, payload: BatchGrantPayload):
     if len(subject_ids) * len(menu_keys) > 500:
         raise BusinessException(ErrorCode.BAD_REQUEST, "单次批量授权不能超过 500 个（主体×菜单）组合")
     capability = payload.cap.strip().upper()
-    expire_at = repo.parse_iso_datetime(payload.expireAt) if payload.expireAt else None
-    changed = 0
+    try:
+        expire_at = repo.parse_iso_datetime(payload.expireAt) if payload.expireAt else None
+    except ValueError as exc:
+        raise BusinessException(ErrorCode.BAD_REQUEST, str(exc))
+    # 先全量校验（菜单只查一次），再单事务写入（M7）
+    menus = {str(m.menu_key).upper(): m for m in table_repo.select_all_menus()}
+    items = []
     for sid in subject_ids:
         for key in menu_keys:
-            _validate_grant(stype, sid, key, capability)
-            action, _ = repo.upsert_grant(
-                subject_type=stype, subject_id=sid, menu_key=key, cap=capability,
-                source="ADMIN", status="ACTIVE", reason=payload.reason or "",
-                requested_by=user.username, approved_by=user.username, expire_at=expire_at,
-            )
-            if action != "UNCHANGED":
-                changed += 1
-    get_access_evaluator().evict_all()
+            _validate_grant(stype, sid, key, capability, menus.get(key.upper()))
+            items.append({
+                "subject_type": stype, "subject_id": sid, "menu_key": key, "cap": capability,
+                "source": "ADMIN", "status": "ACTIVE", "reason": payload.reason or "",
+                "requested_by": user.username, "approved_by": user.username,
+                "expire_at": expire_at,
+            })
+    try:
+        changed = repo.upsert_grants_bulk(items)
+    finally:
+        # 成功或失败都要让求值缓存失效，避免"库里有、内存里没"
+        get_access_evaluator().evict_all()
     return {"code": 0, "message": "success", "data": changed}
 
 
@@ -395,13 +420,11 @@ def unlock_login(username: str, request: Request):
 @router.get("/audit-logs")
 def list_audit_logs(request: Request, username: str | None = None, action: str | None = None,
                     server: str | None = None, traceId: str | None = None,
-                    from_: str | None = None, to: str | None = None,
+                    from_: Annotated[str | None, Query(alias="from")] = None,
+                    to: str | None = None,
                     page: int = 1, size: int = 20):
     require_can_use(request, _SYSTEM_KEY)
-    page = page if page and page > 0 else 1
-    size = size if size and size > 0 else 20
-    if size > 1000:
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
+    page, size = paginate(page, size)
     result = get_audit_service().query(
         username=username, action=action, server=server, trace_id=traceId,
         from_time=from_, to_time=to, page=page, size=size,
@@ -412,7 +435,8 @@ def list_audit_logs(request: Request, username: str | None = None, action: str |
 @router.get("/audit-logs/export/excel")
 def export_audit_logs(request: Request, username: str | None = None, action: str | None = None,
                       server: str | None = None, traceId: str | None = None,
-                      from_: str | None = None, to: str | None = None):
+                      from_: Annotated[str | None, Query(alias="from")] = None,
+                      to: str | None = None):
     """审计日志 Excel 导出：复用与列表一致的过滤条件，忽略分页。
 
     上限 1 万行；写操作审计由 audit_service 自动落库（目标 action 记 EXPORT_AUDIT）。

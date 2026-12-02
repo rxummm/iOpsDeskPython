@@ -22,10 +22,6 @@ _SERVER_MAX_AGE = 7 * 24 * 60 * 60
 _PATH = "/"
 
 
-def _wrap_secure(response: Response, secure: bool) -> None:
-    pass
-
-
 def write_tokens(response: Response, access: str, refresh: str, secure: bool) -> None:
     response.set_cookie(
         ACCESS,

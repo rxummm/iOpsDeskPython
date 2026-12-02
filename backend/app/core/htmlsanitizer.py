@@ -77,13 +77,19 @@ def _clean_attrs(attrs):
     return "".join(result)
 
 def _safe_url(value):
-    lower = value.strip().lower()
+    lower = value.strip().lower().replace("\\t", "").replace("\n", "").replace("\r", "")
+    # 协议相对地址 //evil.com 与 /\evil.com（浏览器会规范成 //）都指向外站，
+    # 旧实现用 startswith("/") 直接放行，属于可被利用的跳转/钓鱼面（A4 加固）。
+    if lower.startswith("//") or lower.startswith("/\\") or lower.startswith("\\\\"):
+        return False
     return lower.startswith(("http:", "https:", "mailto:", "tel:")) or lower.startswith("/") or lower.startswith("#")
 
 def _safe_style(value):
-    """过滤 style 值中的危险 CSS 载荷：含 url()/@import/expression 等直接丢弃。"""
+    """过滤 style 值中的危险 CSS 载荷：含 url()/@import/expression 或反斜杠转义一律丢弃。"""
     lower = value.strip().lower()
-    if any(token in lower for token in _STYLE_BLOCK_TOKENS):
+    # CSS 转义（如 `u\72l(` 等价于 `url(`）无法靠字面子串稳定识别，
+    # 这里直接拒绝含反斜杠的 style，接受面损失极小、安全性明确。
+    if "\\" in lower or any(token in lower for token in _STYLE_BLOCK_TOKENS):
         return ""
     return value.strip()
 

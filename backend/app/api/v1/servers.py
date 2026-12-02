@@ -99,6 +99,9 @@ def switch_server(dto: ServerSwitchDTO, request: Request, response: Response):
     # 权限/菜单/用户组都随 LPAR 变化，token 必须重签
     token = auth_service.reissue(user.username, target, login_server)
     secure = _cookie_secure()
+    # 旧的 refreshToken 立即吊销（L13）：否则旧 LPAR 的会话在有效期内仍可续期，
+    # 同一账号会同时存在两套有效会话。
+    auth_service.revoke_refresh(cookies.read(request, cookies.REFRESH))
     cookies.write_server(response, target, secure)
     cookies.write_tokens(response, token.access_token, token.refresh_token, secure)
     # 切换后当前请求视角里的 current 就是目标机

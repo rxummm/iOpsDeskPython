@@ -11,6 +11,8 @@ from typing import Optional
 
 from sqlalchemy import text
 
+from app.core.serde import fmt_datetime
+from app.core.timeutil import parse_display_datetime
 from app.db.engines import get_control_engine
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,15 @@ _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="audit")
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _to_utc(value):
+    """审计查询的 from/to 是展示时区字符串，需转成库里的 UTC 再比较（A3/H2）。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value
+    return parse_display_datetime(str(value))
 
 
 class AuditService:
@@ -60,7 +71,12 @@ class AuditService:
                     user = request.state.user.username
             except Exception:
                 user = None
-        trace_id = request.headers.get("X-Trace-Id") if request.headers else None
+        trace_id = None
+        if request is not None:
+            # 优先用中间件写入的 state（H3）：此前只读请求头，而前端从不发送该头，
+            # 导致所有审计记录 TRACE_ID 恒为空。
+            trace_id = getattr(getattr(request, "state", None), "trace_id", None) \
+                or (request.headers.get("X-Trace-Id") if request.headers else None)
         ip = request.client.host if request.client else None
         self.log(
             trace_id=trace_id,
@@ -120,10 +136,10 @@ class AuditService:
             params["trace_id"] = f"%{trace_id.strip()}%"
         if from_time:
             where.append("CREATE_TIME >= :from_time")
-            params["from_time"] = from_time
+            params["from_time"] = _to_utc(from_time)
         if to_time:
             where.append("CREATE_TIME <= :to_time")
-            params["to_time"] = to_time
+            params["to_time"] = _to_utc(to_time)
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         count_sql = f"SELECT COUNT(*) FROM audit_log {clause}"
         data_sql = (
@@ -175,10 +191,10 @@ class AuditService:
             params["trace_id"] = f"%{trace_id.strip()}%"
         if from_time:
             where.append("CREATE_TIME >= :from_time")
-            params["from_time"] = from_time
+            params["from_time"] = _to_utc(from_time)
         if to_time:
             where.append("CREATE_TIME <= :to_time")
-            params["to_time"] = to_time
+            params["to_time"] = _to_utc(to_time)
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         data_sql = (
             f"SELECT ID, TRACE_ID, USERNAME, ACTION, TARGET, SERVER, IP, RESULT, DETAIL, CREATE_TIME "
@@ -191,9 +207,8 @@ class AuditService:
 
     @staticmethod
     def _fmt(value) -> str:
-        if value is None:
-            return ""
-        return str(value).replace(" ", "T")[:19]
+        # 与其他接口保持一致：库里的 UTC 时间按展示时区输出（L4）
+        return fmt_datetime(value) or ""
 
 
 _audit_service: AuditService | None = None
@@ -204,3 +219,8 @@ def get_audit_service() -> AuditService:
     if _audit_service is None:
         _audit_service = AuditService()
     return _audit_service
+
+
+def shutdown_audit_executor() -> None:
+    """进程退出前把队列里的审计记录写完（M13）。"""
+    _executor.shutdown(wait=True)

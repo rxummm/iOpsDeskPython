@@ -1,10 +1,9 @@
 """配置契约测试：CORS 通配展开、JWT 密钥池启动校验、时间解析归一。"""
 
-from datetime import datetime
-
 import pytest
 
 from app.core.config import Settings
+from app.core.serde import fmt_datetime
 from app.repo.access_data import parse_iso_datetime
 
 
@@ -85,14 +84,20 @@ class TestAccessCooldown:
 
 
 class TestParseIsoDatetime:
-    def test_full_datetime(self):
-        assert parse_iso_datetime("2026-12-31T23:59:59") == datetime(2026, 12, 31, 23, 59, 59)
+    """展示时区字符串 <-> 库内 UTC 的往返契约（A3）。
 
-    def test_space_separated(self):
-        assert parse_iso_datetime("2026-12-31 23:59:59") == datetime(2026, 12, 31, 23, 59, 59)
+    入参按 DISPLAY_TIMEZONE 解析成 UTC 落库，出参再按同一时区格式化，
+    因此断言用往返值而不是硬编码 UTC，避免依赖具体部署时区。
+    """
 
-    def test_date_only(self):
-        assert parse_iso_datetime("2026-12-31") == datetime(2026, 12, 31)
+    def test_full_datetime_round_trip(self):
+        assert fmt_datetime(parse_iso_datetime("2026-12-31T23:59:59")) == "2026-12-31T23:59:59"
+
+    def test_space_separated_round_trip(self):
+        assert fmt_datetime(parse_iso_datetime("2026-12-31 23:59:59")) == "2026-12-31T23:59:59"
+
+    def test_date_only_starts_at_midnight(self):
+        assert fmt_datetime(parse_iso_datetime("2026-12-31")) == "2026-12-31T00:00:00"
 
     def test_empty_returns_none(self):
         assert parse_iso_datetime("") is None

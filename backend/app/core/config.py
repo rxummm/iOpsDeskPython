@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     app_port: int = 8880
     debug: bool = False
     log_level: str = "info"
+    # 结构化日志落盘：非空时按 JSON 行写入该文件（滚动），控制台仍保持人读文本
+    log_file: str = ""
+    log_file_max_bytes: int = 10 * 1024 * 1024
+    log_file_backup_count: int = 5
 
     # 模拟模式：true = 用 MySQL 伪造 4 台 AS400 服务器；false = 真实 AS400
     fake_mode: bool = True
@@ -77,6 +81,17 @@ class Settings(BaseSettings):
 
     # 权限过期清理周期（秒）；0 表示不启用后台清理
     grant_expire_cleanup_seconds: int = 3600
+
+    # 展示时区：数据库统一存 UTC，API 输出与入参按该时区转换（A3）。置为 UTC 可关闭
+    display_timezone: str = "Asia/Shanghai"
+
+    # refreshToken 吊销记录清理周期（秒）；0 表示不启用
+    revoked_token_cleanup_seconds: int = 86400
+
+    # 订单导入/导出资源上限（M5）
+    order_import_max_bytes: int = 5 * 1024 * 1024
+    order_import_max_rows: int = 5000
+    order_export_max_rows: int = 20000
 
     # 监控告警：评估周期（秒），0 表示不启用后台告警
     monitor_alert_check_seconds: int = 60

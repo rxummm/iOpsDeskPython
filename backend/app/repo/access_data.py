@@ -3,13 +3,17 @@
 所有表都在当前 LPAR 业务库，复用 current_business_conn 路由。
 """
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import text
 
+from app.core.timeutil import parse_display_datetime
 from app.repo.business import current_business_conn
+
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -17,16 +21,8 @@ def _now() -> datetime:
 
 
 def parse_iso_datetime(value: str):
-    """解析 ISO-8601 时间（如 2026-12-31T23:59:59），非法格式抛 ValueError。"""
-    if not value or not value.strip():
-        return None
-    text_val = value.strip()
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(text_val, fmt)
-        except ValueError:
-            continue
-    raise ValueError(f"时间格式应为 ISO-8601，例如 2026-12-31T23:59:59，收到: {value}")
+    """解析展示时区的 ISO-8601 时间，返回 naive UTC（A3）；非法格式抛 ValueError。"""
+    return parse_display_datetime(value)
 
 
 # ---------------------------------------------------------------- access_request
@@ -66,6 +62,41 @@ _REQ_COLS = ("ID, USERNAME, MENU_KEY, REASON, EXPIRE_DAYS, STATUS, APPROVER, "
              "APPROVE_NOTE, GRANT_ID, CREATE_TIME, DECIDE_TIME")
 
 
+def _approver_match_sql(menu_key_expr: str) -> str:
+    """审批人匹配（M3）：GROUP 优先，ZONE 次之，ALL 仅在没有更具体审批人时兜底。
+
+    契约 §8 要求"兜底审批人不越位"，旧实现把 GROUP/ZONE/ALL 平铺成 OR，
+    等于任何 ALL 审批人都能处理全部申请。这里用一个可复用的 SQL 片段同时供
+    "收件箱列表"与"单条审批权限判定"使用，避免两处逻辑再次跑偏。
+    """
+    return (
+        "EXISTS (SELECT 1 FROM access_approver a "
+        "JOIN menu_permission m ON UPPER(m.MENU_KEY) = UPPER(" + menu_key_expr + ") "
+        "WHERE a.ENABLED = 1 AND UPPER(a.USERNAME) = :user AND ("
+        "  (a.SCOPE_TYPE = 'GROUP' AND UPPER(a.SCOPE_ID) = UPPER(m.OWNER_GROUP))"
+        "  OR (a.SCOPE_TYPE = 'ZONE' AND UPPER(a.SCOPE_ID) = UPPER(m.ZONE) AND NOT EXISTS ("
+        "      SELECT 1 FROM access_approver g WHERE g.ENABLED = 1 AND g.SCOPE_TYPE = 'GROUP'"
+        "      AND UPPER(g.SCOPE_ID) = UPPER(m.OWNER_GROUP)))"
+        "  OR (a.SCOPE_TYPE = 'ALL' AND NOT EXISTS ("
+        "      SELECT 1 FROM access_approver g WHERE g.ENABLED = 1 AND g.SCOPE_TYPE = 'GROUP'"
+        "      AND UPPER(g.SCOPE_ID) = UPPER(m.OWNER_GROUP)) AND NOT EXISTS ("
+        "      SELECT 1 FROM access_approver z WHERE z.ENABLED = 1 AND z.SCOPE_TYPE = 'ZONE'"
+        "      AND UPPER(z.SCOPE_ID) = UPPER(m.ZONE)))))"
+    )
+
+
+def is_approver_for(username: str, menu_key: str) -> bool:
+    """当前用户是否为该菜单的合法审批人（含 GROUP→ZONE→ALL 兜底优先级）。"""
+    if not username or not menu_key:
+        return False
+    sql = "SELECT 1 FROM DUAL WHERE " + _approver_match_sql(":menu_key")
+    with current_business_conn() as conn:
+        row = conn.execute(
+            text(sql), {"user": username.upper(), "menu_key": menu_key}
+        ).fetchone()
+    return row is not None
+
+
 def find_request(request_id: int) -> Optional[AccessRequestRow]:
     if request_id <= 0:
         return None
@@ -78,13 +109,22 @@ def find_request(request_id: int) -> Optional[AccessRequestRow]:
 
 
 def insert_request(username: str, menu_key: str, reason: str,
-                   expire_days: Optional[int]) -> int:
+                   expire_days: Optional[int]) -> Optional[int]:
+    """原子插入 PENDING 申请；已存在同 (user, menu) 的 PENDING 时返回 None（M2）。
+
+    把「检查 + 插入」合并成一条 `INSERT ... SELECT ... WHERE NOT EXISTS`，
+    消除 check-then-insert 在并发下产生多条待审批的问题。
+    （彻底解法仍需在 (USERNAME, MENU_KEY, STATUS) 上补唯一约束，需 DDL 评审。）
+    """
+    user = (username or "").upper()
     sql = (
-        "INSERT INTO access_request (USERNAME, MENU_KEY, REASON, EXPIRE_DAYS, STATUS, "
-        "CREATE_TIME) VALUES (:username, :menu_key, :reason, :expire_days, 'PENDING', :now)"
+        "INSERT INTO access_request (USERNAME, MENU_KEY, REASON, EXPIRE_DAYS, STATUS, CREATE_TIME) "
+        "SELECT :username, :menu_key, :reason, :expire_days, 'PENDING', :now FROM DUAL "
+        "WHERE NOT EXISTS (SELECT 1 FROM access_request WHERE UPPER(USERNAME) = :username "
+        "AND MENU_KEY = :menu_key AND STATUS = 'PENDING')"
     )
     params = {
-        "username": username.upper(),
+        "username": user,
         "menu_key": menu_key,
         "reason": reason or "",
         "expire_days": expire_days,
@@ -92,15 +132,26 @@ def insert_request(username: str, menu_key: str, reason: str,
     }
     with current_business_conn() as conn:
         result = conn.execute(text(sql), params)
+        if (result.rowcount or 0) <= 0:
+            return None
         request_id = int(result.lastrowid or 0)
 
-    from app.repo import business_data as bd
-
-    bd.insert_notification(
+    notify_best_effort(
         username, "权限申请已提交", f"你申请了 {menu_key} 的访问权限，等待审批。", "ACCESS",
         link=f"/access/requests/mine?id={request_id}",
     )
     return request_id
+
+
+def notify_best_effort(username: str, title: str, content: str, notif_type: str,
+                       link: Optional[str] = None) -> None:
+    """通知写入失败不能影响主流程（H4：审批已提交却因通知失败返回 500）。"""
+    from app.repo import business_data as bd
+
+    try:
+        bd.insert_notification(username, title, content, notif_type, link=link)
+    except Exception as exc:  # pragma: no cover - 通知失败仅记日志
+        logger.warning("通知写入失败 user=%s title=%s: %s", username, title, exc)
 
 
 def recent_decided(username: str, menu_key: str, cooldown_days: int = 7) -> bool:
@@ -115,20 +166,6 @@ def recent_decided(username: str, menu_key: str, cooldown_days: int = 7) -> bool
     with current_business_conn() as conn:
         count = int(conn.execute(
             text(sql), {"username": user, "menu_key": menu_key, "since": since}
-        ).scalar() or 0)
-    return count > 0
-
-
-def has_pending_request(username: str, menu_key: str) -> bool:
-    """同一用户同一菜单是否已有待审批（PENDING）申请，防止重复提交堆积（M1）。"""
-    user = (username or "").upper()
-    sql = (
-        "SELECT COUNT(*) FROM access_request WHERE UPPER(USERNAME) = :username "
-        "AND MENU_KEY = :menu_key AND STATUS = 'PENDING'"
-    )
-    with current_business_conn() as conn:
-        count = int(conn.execute(
-            text(sql), {"username": user, "menu_key": menu_key}
         ).scalar() or 0)
     return count > 0
 
@@ -200,13 +237,8 @@ def page_pending_for_approver(approver: str, page: int, size: int) -> tuple[int,
     user = approver.upper()
     params: dict = {"user": user, "limit": size, "offset": (page - 1) * size}
     base = (
-        "SELECT {cols} FROM access_request r WHERE r.STATUS = 'PENDING' AND ("
-        "EXISTS (SELECT 1 FROM access_approver a WHERE a.ENABLED = 1 AND UPPER(a.USERNAME) = :user "
-        "   AND ((a.SCOPE_TYPE = 'GROUP' AND a.SCOPE_ID = "
-        "        (SELECT OWNER_GROUP FROM menu_permission m WHERE m.MENU_KEY = r.MENU_KEY)) "
-        "   OR (a.SCOPE_TYPE = 'ZONE' AND a.SCOPE_ID = "
-        "        (SELECT ZONE FROM menu_permission m WHERE m.MENU_KEY = r.MENU_KEY)) "
-        "   OR (a.SCOPE_TYPE = 'ALL'))))"
+        "SELECT {cols} FROM access_request r WHERE r.STATUS = 'PENDING' AND "
+        + _approver_match_sql("r.MENU_KEY")
     )
     with current_business_conn() as conn:
         total = int(conn.execute(text(base.format(cols="COUNT(*)")), params).scalar() or 0)
@@ -377,6 +409,29 @@ def approve_request_and_upsert_grant(request_id: int, *, subject_type: str, subj
         if (result.rowcount or 0) <= 0:
             raise ValueError("该申请已处理")
     return action, grant_id
+
+
+def upsert_grants_bulk(items: list[dict]) -> int:
+    """批量授权：单连接单事务，返回实际变更条数（M7）。
+
+    旧实现每个 (主体 × 菜单) 组合都新开连接并独立提交，中途失败会留下部分写入，
+    且不会触发缓存失效。这里调用方已完成全部校验，写入整体提交。
+    """
+    changed = 0
+    with current_business_conn() as conn:
+        for item in items:
+            base = _grant_base(
+                item["subject_type"], item["subject_id"], item["menu_key"], item["cap"],
+                item["source"], item["status"], item.get("reason"),
+                item.get("requested_by"), item.get("approved_by"), item.get("expire_at"), _now(),
+            )
+            existing = _find_grant_on_conn(
+                conn, item["subject_type"], item["subject_id"], item["menu_key"]
+            )
+            action, _ = _upsert_grant_on_conn(conn, base, existing)
+            if action != "UNCHANGED":
+                changed += 1
+    return changed
 
 
 def revoke_grant(grant_id: int) -> bool:

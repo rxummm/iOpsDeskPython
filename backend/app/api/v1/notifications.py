@@ -9,9 +9,11 @@ import asyncio
 import json
 
 from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from app.core.errors import BusinessException, ErrorCode
+from app.core.pagination import paginate
 from app.core.serde import fmt_datetime
 from app.repo import business_data as repo
 from app.services.guard import require_login
@@ -31,18 +33,10 @@ def _to_notification_vo(row: repo.NotificationRow) -> dict:
     }
 
 
-def _pagination(page: int, size: int) -> tuple[int, int]:
-    page = page if page and page > 0 else 1
-    if size and (size < 1 or size > 1000):
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
-    size = size if size and size > 0 else 20
-    return page, size
-
-
 @router.get("")
 def list_notifications(request: Request, page: int = 1, size: int = 20):
     user = require_login(request)
-    page, size = _pagination(page, size)
+    page, size = paginate(page, size)
     records = repo.query_notifications(user.username, page, size)
     total = repo.count_notifications(user.username)
     return {
@@ -107,13 +101,14 @@ async def notification_stream(request: Request):
                     # 优先取总线唤醒事件；事件驱动的即时推送（默认 0.5s）
                     await asyncio.wait_for(queue.get(), timeout=0.5)
                 except asyncio.TimeoutError:
-                    unread = _count_unread_safe(user.username)
+                    # 同步 DB 查询必须挪到线程池，否则会阻塞整个事件循环（H6）
+                    unread = await run_in_threadpool(_count_unread_safe, user.username)
                     yield "event: unread\ndata: %s\n\n" % json.dumps(
                         {"unread": unread}, ensure_ascii=False)
                     await asyncio.sleep(15)
                     continue
                 # 有入库事件：主动查最新未读数并立即推送
-                unread = _count_unread_safe(user.username)
+                unread = await run_in_threadpool(_count_unread_safe, user.username)
                 yield "event: unread\ndata: %s\n\n" % json.dumps(
                     {"unread": unread}, ensure_ascii=False)
         finally:

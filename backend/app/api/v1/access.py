@@ -12,12 +12,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app.core.errors import BusinessException, ErrorCode
+from app.core.pagination import paginate
 from app.core.serde import fmt_datetime
 from app.core.config import get_settings
 from app.repo import access_data as repo
-from app.repo import business_data as bd
 from app.repo.tables import find_menu_by_key, select_all_menus
-from app.security.login_user import LoginUser
 from app.services.access_evaluator import get_access_evaluator
 from app.services.audit_service import get_audit_service
 from app.services.group_query import query_groups
@@ -45,28 +44,46 @@ class RejectPayload(BaseModel):
     note: str = Field(..., min_length=1, max_length=500)
 
 
-def _to_request_vo(row: repo.AccessRequestRow, user: LoginUser) -> dict:
-    evaluator = get_access_evaluator()
-    groups = query_groups(user.username)
-    level = evaluator.level_of(user.username, groups, row.menu_key)
-    evaluation = evaluator.evaluate(user.username, groups)
-    menu = find_menu_by_key(row.menu_key)
-    return {
-        "id": row.id,
-        "username": row.username,
-        "menuKey": row.menu_key,
-        "reason": row.reason,
-        "expireDays": row.expire_days,
-        "status": row.status,
-        "approver": row.approver or "",
-        "approveNote": row.approve_note or "",
-        "grantId": row.grant_id,
-        "createTime": fmt_datetime(row.create_time),
-        "decideTime": fmt_datetime(row.decide_time),
-        "level": level,
-        "banned": row.menu_key in evaluation.banned,
-        "scope": (menu.zone or "WORK") if menu is not None else "WORK",
-    }
+class _RequestVoContext:
+    """列表 VO 上下文：菜单与用户求值各取一次，避免逐行查询（M6）。
+
+    level/banned 反映的是**申请人**对该菜单的当前状态（L8），而不是查看者；
+    审批人需要这个信息判断"批了之后用户能不能真的用上"。
+    """
+
+    def __init__(self) -> None:
+        self._menus = {str(menu.menu_key).upper(): menu for menu in select_all_menus()}
+        self._evaluator = get_access_evaluator()
+        self._levels: dict[tuple[str, str], tuple[int, bool]] = {}
+
+    def _level_of(self, username: str, menu_key: str) -> tuple[int, bool]:
+        key = ((username or "").upper(), (menu_key or "").upper())
+        cached = self._levels.get(key)
+        if cached is None:
+            evaluation = self._evaluator.evaluate(username, query_groups(username))
+            cached = (evaluation.level(menu_key), key[1] in evaluation.banned)
+            self._levels[key] = cached
+        return cached
+
+    def describe(self, row: repo.AccessRequestRow) -> dict:
+        menu = self._menus.get((row.menu_key or "").upper())
+        level, banned = self._level_of(row.username, row.menu_key)
+        return {
+            "id": row.id,
+            "username": row.username,
+            "menuKey": row.menu_key,
+            "reason": row.reason,
+            "expireDays": row.expire_days,
+            "status": row.status,
+            "approver": row.approver or "",
+            "approveNote": row.approve_note or "",
+            "grantId": row.grant_id,
+            "createTime": fmt_datetime(row.create_time),
+            "decideTime": fmt_datetime(row.decide_time),
+            "level": level,
+            "banned": banned,
+            "scope": (menu.zone or "WORK") if menu is not None else "WORK",
+        }
 
 
 def _now_naive() -> datetime:
@@ -118,17 +135,18 @@ def submit_request(request: Request, payload: AccessRequestPayload):
     menu = find_menu_by_key(menu_key)
     if menu is None or not menu.is_active:
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND, "菜单不存在或不可用")
-    if repo.has_pending_request(user.username, menu_key):
-        raise BusinessException(ErrorCode.BAD_REQUEST, "该权限已有待审批的申请，请勿重复提交")
     cooldown_days = get_settings().access_decision_cooldown_days
     if cooldown_days > 0 and repo.recent_decided(user.username, menu_key, cooldown_days):
         raise BusinessException(
             ErrorCode.BAD_REQUEST,
             f"同一权限 {cooldown_days} 天内已申请过，请勿重复提交",
         )
+    # 去重下推到单条 INSERT，不再依赖"先查后插"（M2）
     request_id = repo.insert_request(
         user.username, menu_key, payload.reason.strip(), payload.expireDays
     )
+    if request_id is None:
+        raise BusinessException(ErrorCode.BAD_REQUEST, "该权限已有待审批的申请，请勿重复提交")
     get_audit_service().log_request(request, "ACCESS_REQUEST_SUBMIT",
                                     target=f"access#{menu_key}")
     return {"code": 0, "message": "success", "data": request_id}
@@ -137,16 +155,14 @@ def submit_request(request: Request, payload: AccessRequestPayload):
 @router.get("/requests/mine")
 def my_requests(request: Request, status: str | None = None, page: int = 1, size: int = 10):
     user = require_login(request)
-    page = page if page and page > 0 else 1
-    size = size if size and size > 0 else 10
-    if size > 1000:
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
+    page, size = paginate(page, size)
     total = repo.count_requests(user.username, status)
     rows = repo.page_requests(user.username, status, page, size)
+    context = _RequestVoContext()
     return {
         "code": 0, "message": "success",
         "data": {
-            "records": [_to_request_vo(r, user) for r in rows],
+            "records": [context.describe(r) for r in rows],
             "total": total,
             "page": page,
             "size": size,
@@ -173,39 +189,18 @@ def cancel_request(request_id: int, request: Request):
 @router.get("/requests/inbox")
 def inbox(request: Request, page: int = 1, size: int = 10):
     user = require_login(request)
-    page = page if page and page > 0 else 1
-    size = size if size and size > 0 else 10
-    if size > 1000:
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
+    page, size = paginate(page, size)
     total, rows = repo.page_pending_for_approver(user.username, page, size)
+    context = _RequestVoContext()
     return {
         "code": 0, "message": "success",
         "data": {
-            "records": [_to_request_vo(r, user) for r in rows],
+            "records": [context.describe(r) for r in rows],
             "total": total,
             "page": page,
             "size": size,
         },
     }
-
-
-def _is_approver_for(user: str, menu_key: str) -> bool:
-    """当前用户是否为该菜单的合法审批人（GROUP 归属组 -> ZONE -> ALL 兜底）。"""
-    from app.repo.business import current_business_conn
-    from sqlalchemy import text
-
-    params = {"user": user.upper(), "menu_key": menu_key}
-    sql = (
-        "SELECT 1 FROM access_approver a WHERE a.ENABLED = 1 AND UPPER(a.USERNAME) = :user AND ("
-        "  (a.SCOPE_TYPE = 'GROUP' AND a.SCOPE_ID = "
-        "     (SELECT OWNER_GROUP FROM menu_permission m WHERE m.MENU_KEY = :menu_key))"
-        "  OR (a.SCOPE_TYPE = 'ZONE' AND a.SCOPE_ID = "
-        "     (SELECT ZONE FROM menu_permission m WHERE m.MENU_KEY = :menu_key))"
-        "  OR (a.SCOPE_TYPE = 'ALL')) LIMIT 1"
-    )
-    with current_business_conn() as conn:
-        row = conn.execute(text(sql), params).fetchone()
-    return row is not None
 
 
 @router.post("/requests/{request_id}/approve")
@@ -216,7 +211,7 @@ def approve_request(request_id: int, request: Request, payload: ApprovePayload):
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND)
     if existing.status != "PENDING":
         raise BusinessException(ErrorCode.BAD_REQUEST, "该申请已处理")
-    if not _is_approver_for(user.username, existing.menu_key) \
+    if not repo.is_approver_for(user.username, existing.menu_key) \
             and not get_access_evaluator().is_admin(user.username):
         raise BusinessException(ErrorCode.NO_PERMISSION)
 
@@ -249,7 +244,7 @@ def approve_request(request_id: int, request: Request, payload: ApprovePayload):
         )
     except ValueError:
         raise BusinessException(ErrorCode.BAD_REQUEST, "该申请已处理")
-    bd.insert_notification(
+    repo.notify_best_effort(
         existing.username, "权限申请已通过",
         f"你对 {existing.menu_key} 的权限申请已审批通过。", "ACCESS",
         link=f"/access/requests/mine?id={request_id}",
@@ -268,13 +263,13 @@ def reject_request(request_id: int, request: Request, payload: RejectPayload):
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND)
     if existing.status != "PENDING":
         raise BusinessException(ErrorCode.BAD_REQUEST, "该申请已处理")
-    if not _is_approver_for(user.username, existing.menu_key) \
+    if not repo.is_approver_for(user.username, existing.menu_key) \
             and not get_access_evaluator().is_admin(user.username):
         raise BusinessException(ErrorCode.NO_PERMISSION)
     updated = repo.decide_request(request_id, "REJECTED", user.username, payload.note, None)
     if not updated:
         raise BusinessException(ErrorCode.BAD_REQUEST, "该申请已处理")
-    bd.insert_notification(
+    repo.notify_best_effort(
         existing.username, "权限申请被拒绝",
         f"你对 {existing.menu_key} 的权限申请已被拒绝：{payload.note}", "ACCESS",
         link=f"/access/requests/mine?id={request_id}",

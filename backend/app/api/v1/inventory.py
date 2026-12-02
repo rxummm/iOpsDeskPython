@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app.core.errors import BusinessException, ErrorCode
+from app.core.pagination import page_result, paginate
 from app.core.serde import fmt_datetime, fmt_number
 from app.repo import business_data as repo
 from app.services.audit_service import get_audit_service
@@ -27,8 +28,8 @@ class InventoryPayload(BaseModel):
     warehouse: str = Field(..., min_length=1, max_length=64)
     locationCode: str | None = Field(default="", max_length=64)
     unit: str | None = Field(default="", max_length=32)
-    qty: float = Field(default=0, ge=0)
-    safetyQty: float = Field(default=0, ge=0)
+    qty: Decimal = Field(default=Decimal("0"), ge=0)
+    safetyQty: Decimal = Field(default=Decimal("0"), ge=0)
     status: str = Field(default="ACTIVE", min_length=1)
 
 
@@ -40,8 +41,8 @@ class LocationPayload(BaseModel):
     warehouse: str = Field(..., min_length=1, max_length=64)
     locationCode: str = Field(..., min_length=1, max_length=64)
     locationName: str | None = Field(default="", max_length=128)
-    capacity: float = Field(default=0, ge=0)
-    usedQty: float = Field(default=0, ge=0)
+    capacity: Decimal = Field(default=Decimal("0"), ge=0)
+    usedQty: Decimal = Field(default=Decimal("0"), ge=0)
     status: str = Field(default="ACTIVE", min_length=1)
 
 
@@ -88,21 +89,6 @@ def _validate_status(status: str) -> str:
     return value
 
 
-def _pagination(page: int, size: int) -> tuple[int, int]:
-    page = page if page and page > 0 else 1
-    if size and (size < 1 or size > 1000):
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
-    size = size if size and size > 0 else 10
-    return page, size
-
-
-def _page_result(records, total: int, page: int, size: int) -> dict:
-    return {
-        "code": 0, "message": "success",
-        "data": {"records": records, "total": total, "page": page, "size": size},
-    }
-
-
 # ---------- 库存 ----------
 
 @router.get("")
@@ -110,10 +96,12 @@ def list_inventory(request: Request, page: int = 1, size: int = 10,
                    itemNo: str | None = None, warehouse: str | None = None,
                    status: str | None = None):
     require_can_use(request, "INVENTORY_QUERY")
-    page, size = _pagination(page, size)
+    page, size = paginate(page, size, default_size=10)
+    if status:
+        status = _validate_status(status)
     records = repo.query_inventory(page, size, itemNo, warehouse, status)
     total = repo.count_inventory(itemNo, warehouse, status)
-    return _page_result(
+    return page_result(
         [_to_inventory_vo(r) for r in records], total, page, size
     )
 
@@ -122,10 +110,12 @@ def list_inventory(request: Request, page: int = 1, size: int = 10,
 def list_locations(request: Request, page: int = 1, size: int = 10,
                    warehouse: str | None = None, status: str | None = None):
     require_can_use(request, "LOCATION")
-    page, size = _pagination(page, size)
+    page, size = paginate(page, size, default_size=10)
+    if status:
+        status = _validate_status(status)
     records = repo.query_locations(page, size, warehouse, status)
     total = repo.count_locations(warehouse, status)
-    return _page_result(
+    return page_result(
         [_to_location_vo(r) for r in records], total, page, size
     )
 
@@ -137,7 +127,7 @@ def create_inventory(request: Request, payload: InventoryPayload):
     row = repo.insert_inventory(
         payload.itemNo.strip(), payload.itemName.strip(), payload.warehouse.strip(),
         payload.locationCode or "", payload.unit or "",
-        Decimal(str(payload.qty)), Decimal(str(payload.safetyQty)), status,
+        payload.qty, payload.safetyQty, status,
     )
     get_audit_service().log_request(request, "INVENTORY_CREATE",
                                     target=f"库存#{row.inventory_id}")
@@ -154,7 +144,7 @@ def update_inventory(inventory_id: int, request: Request, payload: InventoryUpda
         inventory_id,
         payload.itemNo.strip(), payload.itemName.strip(), payload.warehouse.strip(),
         payload.locationCode or "", payload.unit or "",
-        Decimal(str(payload.qty)), Decimal(str(payload.safetyQty)), status, payload.version,
+        payload.qty, payload.safetyQty, status, payload.version,
     )
     if affected <= 0:
         raise BusinessException(ErrorCode.ORDER_VERSION_CONFLICT)
@@ -202,8 +192,8 @@ def create_location(request: Request, payload: LocationPayload):
     status = _validate_status(payload.status)
     row = repo.insert_location(
         payload.warehouse.strip(), payload.locationCode.strip(),
-        payload.locationName or "", Decimal(str(payload.capacity)),
-        Decimal(str(payload.usedQty)), status,
+        payload.locationName or "", payload.capacity,
+        payload.usedQty, status,
     )
     get_audit_service().log_request(request, "LOCATION_CREATE", target=f"库位#{row.location_id}")
     return {"code": 0, "message": "success", "data": _to_location_vo(row)}
@@ -218,8 +208,8 @@ def update_location(location_id: int, request: Request, payload: LocationUpdateP
     affected = repo.update_location(
         location_id,
         payload.warehouse.strip(), payload.locationCode.strip(),
-        payload.locationName or "", Decimal(str(payload.capacity)),
-        Decimal(str(payload.usedQty)), status, payload.version,
+        payload.locationName or "", payload.capacity,
+        payload.usedQty, status, payload.version,
     )
     if affected <= 0:
         raise BusinessException(ErrorCode.ORDER_VERSION_CONFLICT)

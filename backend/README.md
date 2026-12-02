@@ -29,7 +29,8 @@ uv run backend
 # 或：uv run uvicorn app.main:app --host 0.0.0.0 --port 8880
 ```
 
-健康检查：`GET http://127.0.0.1:8880/actuator/health`
+健康检查：`GET http://127.0.0.1:8880/actuator/health`（存活探针，不查库）；
+就绪探针：`GET http://127.0.0.1:8880/actuator/health/readiness`（探测控制库与默认业务库，失败返回 503）
 
 ## 环境变量说明
 
@@ -47,6 +48,9 @@ uv run backend
 | `ACCESS_DECISION_COOLDOWN_DAYS` | 权限申请被决断后的冷却天数（0 关闭，默认 7） |
 | `GRANT_EXPIRE_CLEANUP_SECONDS` | 权限过期后台清理周期（秒，0 关闭，默认 3600） |
 | `MONITOR_ALERT_*` | 监控超阈值告警：评估周期 / 接收人 / 冷却时长 / 四类阈值 |
+| `DISPLAY_TIMEZONE` | 展示时区（默认 `Asia/Shanghai`）：库内统一存 UTC，API 输出与审计/授权时间入参按此转换；置 `UTC` 可关闭 |
+| `REVOKED_TOKEN_CLEANUP_SECONDS` | 过期 refreshToken 吊销记录清理周期（秒，0 关闭，默认 86400） |
+| `ORDER_IMPORT_MAX_*` / `ORDER_EXPORT_MAX_ROWS` | 订单导入文件大小、导入行数、导出行数上限 |
 
 ## 测试
 

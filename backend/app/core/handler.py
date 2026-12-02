@@ -8,6 +8,7 @@
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,6 +22,10 @@ from app.core.errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _trace_id_of(request: Request) -> str:
+    return str(getattr(request.state, "trace_id", "") or "-")
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -39,7 +44,12 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
-        detail = getattr(exc, "errors", lambda: None)() or None
+        # Pydantic v2 的 errors() 里 ctx 可能含异常对象，直接塞 JSONResponse 会序列化
+        # 失败并退化成 500（M12），所以统一走 jsonable_encoder。
+        try:
+            detail = jsonable_encoder(getattr(exc, "errors", lambda: [])())
+        except Exception:
+            detail = [{"type": "validation_error", "msg": str(exc)}]
         return JSONResponse(
             status_code=400,
             content={
@@ -51,7 +61,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(SQLAlchemyError)
     async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
-        logger.error("数据库异常: %s", exc, exc_info=True)
+        logger.error("数据库异常 trace_id=%s: %s", _trace_id_of(request), exc, exc_info=True)
         return JSONResponse(
             status_code=500,
             content={
@@ -63,7 +73,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unknown_exception_handler(request: Request, exc: Exception):
-        logger.error("未捕获异常: %s", exc, exc_info=True)
+        logger.error("未捕获异常 trace_id=%s: %s", _trace_id_of(request), exc, exc_info=True)
         return JSONResponse(
             status_code=500,
             content={

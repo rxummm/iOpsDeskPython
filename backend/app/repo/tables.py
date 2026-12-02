@@ -192,12 +192,16 @@ def update_menu(menu_key: str, menu: dict) -> bool:
     return (result.rowcount or 0) > 0
 
 
-def delete_menu(menu_key: str) -> int:
-    """删除菜单；返回受影响行数（0 表示不存在/不可删）。"""
-    sql = ("DELETE FROM MENU_PERMISSION WHERE UPPER(MENU_KEY) = :menu_key "
-           "AND MENU_KEY NOT IN ('ROOT_PUBLIC', 'ROOT_WORK', 'ROOT_OPS')")
+def delete_menu_cascade(menu_key: str) -> int:
+    """删除菜单并级联删除其授权，同一事务（M8）；返回菜单受影响行数。"""
+    key = upper(menu_key) or ""
+    if not key or key in {"ROOT_PUBLIC", "ROOT_WORK", "ROOT_OPS"}:
+        return 0
     with current_business_conn() as conn:
-        result = conn.execute(text(sql), {"menu_key": upper(menu_key) or ""})
+        conn.execute(text("DELETE FROM ACCESS_GRANT WHERE UPPER(MENU_KEY) = :key"), {"key": key})
+        result = conn.execute(
+            text("DELETE FROM MENU_PERMISSION WHERE UPPER(MENU_KEY) = :key"), {"key": key}
+        )
     return result.rowcount or 0
 
 
@@ -207,12 +211,7 @@ def count_menu_children(menu_key: str) -> int:
         return int(conn.execute(text(sql), {"key": upper(menu_key) or ""}).scalar() or 0)
 
 
-def grant_related_to_menu(menu_key: str) -> int:
-    """菜单删除级联：删除该菜单的全部授权记录。返回受影响行数。"""
-    sql = "DELETE FROM ACCESS_GRANT WHERE UPPER(MENU_KEY) = :key"
-    with current_business_conn() as conn:
-        result = conn.execute(text(sql), {"key": upper(menu_key) or ""})
-    return result.rowcount or 0
+
 
 # ---------------------------------------------------------------- AccessGrant
 

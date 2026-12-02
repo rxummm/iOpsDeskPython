@@ -7,13 +7,20 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+from app.core.timeutil import to_display_naive
+
 
 def fmt_datetime(value) -> str | None:
-    """LocalDateTime -> ISO-8601（秒级）；None/非法输入返回 None。"""
+    """UTC 时间 -> 展示时区的 ISO-8601（秒级）；None/非法输入返回 None。
+
+    数据库存 UTC，这里统一转成 DISPLAY_TIMEZONE（默认 Asia/Shanghai），
+    避免界面直接展示 UTC 造成 8 小时偏移（A3）。
+    """
     if value is None:
         return None
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%dT%H:%M:%S")
+        display = to_display_naive(value)
+        return display.strftime("%Y-%m-%dT%H:%M:%S")
     if isinstance(value, date):
         return value.strftime("%Y-%m-%d")
     if isinstance(value, str):

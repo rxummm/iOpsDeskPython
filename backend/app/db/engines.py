@@ -61,4 +61,3 @@ def dispose_all() -> None:
             engine.dispose()
         _business_engines.clear()
     get_control_engine.cache_clear()
-    from app.db import engines as _self

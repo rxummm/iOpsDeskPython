@@ -142,6 +142,3 @@ def get_jwt_provider() -> JwtTokenProvider:
     return _provider
 
 
-def verify_and_get(template: str) -> str:
-    """便捷方法供测试使用：验证一个明文密钥模板并返回解析结果。"""
-    return template

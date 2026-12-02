@@ -51,6 +51,17 @@ class TestSanitizeHtml:
         result = sanitize_html('<a href="/orders/1" title="t">link</a>')
         assert 'href="/orders/1"' in result
 
+    def test_protocol_relative_url_blocked(self):
+        # //evil.com 是协议相对地址，实际指向外站，旧实现用 startswith("/") 放行
+        result = sanitize_html('<a href="//evil.com/x">x</a>')
+        assert "evil.com" not in result
+        assert "href" not in result
+
+    def test_css_escape_in_style_blocked(self):
+        # u\72l( 等价于 url(，必须整体丢弃 style
+        result = sanitize_html('<div style="background:u\\72l(http://evil/x)">x</div>')
+        assert "style=" not in result.lower()
+
     def test_malformed_input_escaped(self):
         result = sanitize_html("<a")
         assert isinstance(result, str)
