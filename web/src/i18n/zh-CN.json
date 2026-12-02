@@ -75,7 +75,10 @@
     "MONITOR_SYS": "系统状态",
     "SYSTEM": "系统管理",
     "TABS_DEMO": "Tab 示例",
-    "ACCESS": "权限申请"
+    "ACCESS": "权限申请",
+    "ROOT_PUBLIC": "公共",
+    "ROOT_WORK": "业务",
+    "ROOT_OPS": "运维"
   },
   "login": {
     "success": "登录成功",
@@ -96,6 +99,8 @@
   },
   "monitor": {
     "autoRefresh": "每 {seconds} 秒自动刷新",
+    "lastUpdated": "最近更新",
+    "neverUpdated": "尚未更新",
     "jobLoadFailed": "加载作业监控失败",
     "perfLoadFailed": "加载性能监控失败",
     "msgLoadFailed": "加载消息队列失败",
@@ -197,6 +202,8 @@
     "dark": "暗色",
     "light": "浅色",
     "language": "语言",
+    "languageSwitch": "切换至 English",
+    "languageCurrent": "当前语言：中文（点击切换）",
     "notifications": "通知",
     "server": "AS400 服务器",
     "serverMenuMissing": "当前页面在该服务器上不可用，已返回首页",
@@ -537,6 +544,7 @@
     "levelHint": "可见但不可用",
     "noHint": "-",
     "revoke": "撤销",
+    "revokeConfirm": "撤销后该授权立即失效，需要重新授权才能恢复。确定撤销？",
     "revokeSuccess": "已撤销",
     "remove": "移除",
     "removeSuccess": "已移除",
@@ -588,6 +596,10 @@
     "serverPlaceholder": "全部 LPAR",
     "fromPlaceholder": "开始时间",
     "toPlaceholder": "结束时间",
+    "today": "今天",
+    "last7Days": "近 7 天",
+    "last30Days": "近 30 天",
+    "timeRangeHint": "时间范围为闭区间且精确到秒，结束时间默认取当天 23:59:59；只查某一天请用「今天」快捷项。",
     "readonlyHint": "只读：审计日志不支持修改或删除。时间为服务端时间，可按 Trace ID 关联同一请求的全部记录。"
   }
 }

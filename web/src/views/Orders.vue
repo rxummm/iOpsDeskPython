@@ -84,12 +84,9 @@
             :label="t('common.version')"
             width="80"
           />
-          <el-table-column
-            v-if="isColumnVisible('createTime')"
-            prop="createTime"
-            :label="t('orders.createTime')"
-            min-width="170"
-          />
+          <el-table-column v-if="isColumnVisible('createTime')" :label="t('orders.createTime')" min-width="170">
+            <template #default="{ row }"><TimeText :value="row.createTime" /></template>
+          </el-table-column>
           <el-table-column :label="t('common.actions')" width="150" fixed="right">
             <template #default="{ row }">
               <TableActions :row="row" :actions="rowActions" />
@@ -172,6 +169,7 @@ import DictSelect from '../components/DictSelect.vue'
 import TableActions from '../components/TableActions.vue'
 import DataTable from '../components/DataTable.vue'
 import StatusTag from '../components/StatusTag.vue'
+import TimeText from '../components/TimeText.vue'
 import {
   getOrders,
   getOrder,

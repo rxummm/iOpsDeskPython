@@ -76,6 +76,7 @@ declare module 'vue' {
     TableActions: typeof import('./components/TableActions.vue')['default']
     TableColumnSettings: typeof import('./components/TableColumnSettings.vue')['default']
     TagsView: typeof import('./components/TagsView.vue')['default']
+    TimeText: typeof import('./components/TimeText.vue')['default']
     UserProfileDialog: typeof import('./components/UserProfileDialog.vue')['default']
   }
   export interface ComponentCustomProperties {

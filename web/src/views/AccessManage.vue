@@ -69,8 +69,12 @@
               </template>
             </el-table-column>
             <el-table-column prop="reason" :label="t('access.reason')" min-width="200" />
-            <el-table-column prop="createTime" :label="t('orders.createTime')" width="180" />
-            <el-table-column prop="decideTime" :label="t('access.decideTime')" width="180" />
+            <el-table-column :label="t('orders.createTime')" width="180">
+              <template #default="{ row }"><TimeText :value="row.createTime" /></template>
+            </el-table-column>
+            <el-table-column :label="t('access.decideTime')" width="180">
+              <template #default="{ row }"><TimeText :value="row.decideTime" /></template>
+            </el-table-column>
             <el-table-column :label="t('common.actions')" width="100">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'PENDING'" size="small" type="danger" @click="cancel(row.id)">
@@ -96,7 +100,9 @@
             <el-table-column prop="username" :label="t('access.username')" width="120" />
             <el-table-column prop="menuKey" :label="t('access.menuKey')" width="160" />
             <el-table-column prop="reason" :label="t('access.reason')" min-width="200" />
-            <el-table-column prop="createTime" :label="t('orders.createTime')" width="180" />
+            <el-table-column :label="t('orders.createTime')" width="180">
+              <template #default="{ row }"><TimeText :value="row.createTime" /></template>
+            </el-table-column>
             <el-table-column prop="scope" :label="t('access.scopeType')" width="100">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.scope === 'PRIMARY' ? 'primary' : 'warning'">{{ row.scope }}</el-tag>
@@ -153,7 +159,9 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="expireAt" :label="t('access.expireAt')" width="180" />
+            <el-table-column :label="t('access.expireAt')" width="180">
+              <template #default="{ row }"><TimeText :value="row.expireAt" /></template>
+            </el-table-column>
             <el-table-column :label="t('common.actions')" width="100">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'ACTIVE'" size="small" type="danger" @click="revokeGrant(row.id)">
@@ -276,8 +284,9 @@ defineOptions({ name: 'access-manage' })
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AppPagination from '../components/AppPagination.vue'
+import TimeText from '../components/TimeText.vue'
 import { resolveMenuIcon } from '../utils/menuIcon'
 import { useMenuStore } from '../stores/menu'
 import { useServerStore } from '../stores/server'
@@ -594,6 +603,16 @@ async function submitGrant() {
 }
 
 async function revokeGrant(id) {
+  // 撤销立即生效且不可一键恢复，先做二次确认（误点成本高于一次点击）
+  try {
+    await ElMessageBox.confirm(t('access.revokeConfirm'), t('access.revoke'), {
+      type: 'warning',
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+    })
+  } catch {
+    return
+  }
   try {
     await revokeAccessGrant(id)
     ElMessage.success(t('access.revokeSuccess'))

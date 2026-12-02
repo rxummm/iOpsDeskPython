@@ -75,7 +75,10 @@
     "MONITOR_SYS": "System Status",
     "SYSTEM": "System",
     "TABS_DEMO": "Tabs Demo",
-    "ACCESS": "Access Requests"
+    "ACCESS": "Access Requests",
+    "ROOT_PUBLIC": "Public",
+    "ROOT_WORK": "Business",
+    "ROOT_OPS": "Operations"
   },
   "login": {
     "success": "Signed in",
@@ -96,6 +99,8 @@
   },
   "monitor": {
     "autoRefresh": "Auto refresh every {seconds}s",
+    "lastUpdated": "Updated",
+    "neverUpdated": "Not loaded yet",
     "jobLoadFailed": "Failed to load job monitor",
     "perfLoadFailed": "Failed to load performance monitor",
     "msgLoadFailed": "Failed to load message queues",
@@ -197,6 +202,8 @@
     "dark": "Dark",
     "light": "Light",
     "language": "Language",
+    "languageSwitch": "Switch to 中文",
+    "languageCurrent": "Current language: English (click to switch)",
     "notifications": "Notifications",
     "server": "AS400 Server",
     "serverMenuMissing": "This page is unavailable on that server, returned to home",
@@ -537,6 +544,7 @@
     "levelHint": "Visible but not usable",
     "noHint": "-",
     "revoke": "Revoke",
+    "revokeConfirm": "Revoking takes effect immediately and requires a new grant to restore. Revoke it?",
     "revokeSuccess": "Revoked",
     "remove": "Remove",
     "removeSuccess": "Removed",
@@ -588,6 +596,10 @@
     "serverPlaceholder": "All LPARs",
     "fromPlaceholder": "Start time",
     "toPlaceholder": "End time",
+    "today": "Today",
+    "last7Days": "Last 7 days",
+    "last30Days": "Last 30 days",
+    "timeRangeHint": "The range is inclusive and accurate to the second; the end time defaults to 23:59:59 of that day. Use the Today shortcut to query a single day.",
     "readonlyHint": "Read-only: audit records cannot be modified or deleted. Times are server time; use the Trace ID to group records from one request."
   }
 }

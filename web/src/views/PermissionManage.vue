@@ -37,7 +37,9 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="isColumnVisible('expireAt')" prop="expireAt" :label="t('access.expireAt')" width="180" />
+      <el-table-column v-if="isColumnVisible('expireAt')" :label="t('access.expireAt')" width="180">
+        <template #default="{ row }"><TimeText :value="row.expireAt" /></template>
+      </el-table-column>
     </DataTable>
   </div>
 </template>
@@ -49,6 +51,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import QueryBar from '../components/QueryBar.vue'
 import DataTable from '../components/DataTable.vue'
+import TimeText from '../components/TimeText.vue'
 import { listAccessGrants } from '../api/access'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useServerReload } from '../utils/useServerReload'

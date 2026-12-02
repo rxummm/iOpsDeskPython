@@ -93,6 +93,7 @@ import { listLoginAttempts, unlockLoginAttempt } from '../api/loginAttempts'
 import { revokeUserSessions } from '../api/sessions'
 import { useMenuStore } from '../stores/menu'
 import { showError } from '../utils/response'
+import { formatDateTime } from '../utils/datetime'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -195,7 +196,7 @@ async function revokeSession() {
 
 // 后端返回 ISO-8601（本地时间、无时区）；只做展示格式化，不做时区换算
 function formatTime(value) {
-  return value ? String(value).replace('T', ' ').slice(0, 19) : '—'
+  return formatDateTime(value, '—')
 }
 </script>
 

@@ -60,18 +60,16 @@
       </button>
     </el-tooltip>
 
-    <el-dropdown trigger="click" @command="handleLocale">
-      <button type="button" class="header-action-btn header-locale" :aria-label="t('header.language')">
-        <span>{{ locale === 'en-US' ? 'EN' : '中文' }}</span>
-        <el-icon :size="12"><ArrowDown /></el-icon>
+    <el-tooltip :content="t('header.languageSwitch')" placement="bottom">
+      <button
+        type="button"
+        class="header-action-btn header-locale"
+        :aria-label="t('header.language')"
+        @click="toggleLocale"
+      >
+        <span class="locale-badge">{{ locale === 'en-US' ? 'EN' : '中' }}</span>
       </button>
-      <template #dropdown>
-        <el-dropdown-menu>
-          <el-dropdown-item command="zh-CN">中文</el-dropdown-item>
-          <el-dropdown-item command="en-US">English</el-dropdown-item>
-        </el-dropdown-menu>
-      </template>
-    </el-dropdown>
+    </el-tooltip>
 
     <el-popover placement="bottom-end" :width="320" trigger="click" @show="loadNotifications">
       <template #reference>
@@ -105,7 +103,7 @@
         >
           <div class="notification-meta">
             <el-tag :type="tagType(item.type)" size="small">{{ item.title }}</el-tag>
-            <span class="notification-time">{{ item.createTime }}</span>
+            <span class="notification-time"><TimeText :value="item.createTime" relative /></span>
           </div>
           <div class="notification-content">{{ item.content }}</div>
         </div>
@@ -172,6 +170,7 @@ import { useTheme } from '../composables/useTheme'
 import { setLocale } from '../i18n'
 import { showError, showWarning, unwrap, unwrapList } from '../utils/response'
 import { APP_EVENTS } from '../constants/events'
+import TimeText from '../components/TimeText.vue'
 import {
   getNotifications,
   getUnreadCount,
@@ -378,8 +377,9 @@ function syncFullscreen() {
   isFullscreen.value = Boolean(document.fullscreenElement)
 }
 
-function handleLocale(command) {
-  setLocale(command)
+/** 点击直接切换中英文，无需下拉选择 */
+function toggleLocale() {
+  setLocale(locale.value === 'en-US' ? 'zh-CN' : 'en-US')
 }
 
 onMounted(() => {
@@ -394,10 +394,26 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .header-locale {
-  width: auto;
-  gap: 2px;
-  padding: 0 8px;
-  font-size: 13px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.locale-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--app-primary);
+  background: var(--app-primary-soft, rgba(64, 158, 255, 0.12));
+  border: 1px solid var(--app-border);
 }
 .theme-color-dot {
   display: inline-block;

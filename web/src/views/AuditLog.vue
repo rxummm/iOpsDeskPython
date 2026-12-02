@@ -59,21 +59,21 @@
             v-model="dateRange"
             type="datetimerange"
             value-format="YYYY-MM-DDTHH:mm:ss"
+            :default-time="defaultTime"
+            :shortcuts="rangeShortcuts"
             :start-placeholder="t('audit.fromPlaceholder')"
             :end-placeholder="t('audit.toPlaceholder')"
             unlink-panels
             style="width: 360px"
           />
         </div>
+        <div class="audit-hint">{{ t('audit.timeRangeHint') }}</div>
         <div class="audit-hint">{{ t('audit.readonlyHint') }}</div>
       </template>
 
-      <el-table-column
-        v-if="isColumnVisible('time')"
-        prop="createTime"
-        :label="t('audit.time')"
-        width="170"
-      />
+      <el-table-column v-if="isColumnVisible('time')" :label="t('audit.time')" width="170">
+        <template #default="{ row }"><TimeText :value="row.createTime" /></template>
+      </el-table-column>
       <el-table-column
         v-if="isColumnVisible('username')"
         prop="username"
@@ -130,6 +130,7 @@ defineOptions({ name: 'audit-log' })
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '../components/DataTable.vue'
+import TimeText from '../components/TimeText.vue'
 import { listAuditLogs } from '../api/audit'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useTablePage } from '../composables/useTablePage'
@@ -157,7 +158,7 @@ const {
   search, resetSearch, onPageChange, onSizeChange,
 } = useTablePage({
   fetchApi: (query) => listAuditLogs(query),
-  defaultSize: 1000,
+  defaultSize: 50,
   // 审计表全局集中（自带 SERVER 列），不随 LPAR 切换，所以不使用 useServerReload
   defaultParams: () => ({ username: '', action: '', server: '', traceId: '', from: '', to: '' }),
 })
@@ -167,7 +168,34 @@ const serverOptions = computed(() =>
   serverStore.allServers.length ? serverStore.allServers : serverStore.servers,
 )
 
-/** 时间范围与 params.from/to 双向映射，交给 useTablePage 一起发给后端 */
+/**
+ * 时间范围与 params.from/to 双向映射，交给 useTablePage 一起发给后端。
+ *
+ * 结束时间默认 23:59:59：默认 00:00:00 时选「今天」会把当天数据整段排除，
+ * 用户很容易误以为筛选坏了（后端是包含边界的闭区间比较）。
+ */
+const defaultTime = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]
+
+function startOfDay(daysAgo) {
+  const date = new Date()
+  date.setDate(date.getDate() - daysAgo)
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+function endOfDay(daysAgo) {
+  const date = startOfDay(daysAgo)
+  date.setHours(23, 59, 59, 0)
+  return date
+}
+
+/** 常用区间快捷项，避免用户手选到 00:00 之后查不到当天数据 */
+const rangeShortcuts = computed(() => [
+  { text: t('audit.today'), value: () => [startOfDay(0), endOfDay(0)] },
+  { text: t('audit.last7Days'), value: () => [startOfDay(6), endOfDay(0)] },
+  { text: t('audit.last30Days'), value: () => [startOfDay(29), endOfDay(0)] },
+])
+
 const dateRange = computed({
   get: () => (params.from && params.to ? [params.from, params.to] : null),
   set: (value) => {

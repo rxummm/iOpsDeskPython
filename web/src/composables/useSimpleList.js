@@ -13,6 +13,8 @@ export function useSimpleList(fetchApi, errorKey = 'common.loadFailed', options 
   const pollMs = Number(options.pollMs) || 0
   const rows = ref([])
   const loading = ref(false)
+  // 轮询页需要时间锚点：用户看不到「这批数据是什么时候取的」就无法判断新旧
+  const lastUpdatedAt = ref(null)
   const autoRefresh = ref(pollMs > 0)
   let timer = null
 
@@ -20,6 +22,7 @@ export function useSimpleList(fetchApi, errorKey = 'common.loadFailed', options 
     loading.value = true
     try {
       rows.value = unwrapList(await fetchApi())
+      lastUpdatedAt.value = new Date()
     } catch (error) {
       rows.value = []
       showError(error, errorKey)
@@ -53,5 +56,5 @@ export function useSimpleList(fetchApi, errorKey = 'common.loadFailed', options 
   useServerReload(load)
   onBeforeUnmount(stopPolling)
 
-  return { rows, loading, load, autoRefresh, pollMs }
+  return { rows, loading, load, autoRefresh, pollMs, lastUpdatedAt }
 }
