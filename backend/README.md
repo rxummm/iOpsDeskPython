@@ -43,6 +43,8 @@ uv run backend
 | `JWT_KEYS` / `JWT_ACTIVE_KID` | 多密钥轮换池；活动 kid 启动时校验 |
 | `COOKIE_SECURE` | 本地 HTTP 调试必须 `false`，生产 HTTPS 必须 `true` |
 | `CORS_ALLOWED_ORIGINS` | 生产必须显式列出精确 Origin；本地调试可用 `:[*]` 通配端口 |
+| `CORS_ALLOWED_METHODS` / `CORS_ALLOWED_HEADERS` | CORS 允许的请求方法与头；默认 `*`，生产可显式收紧 |
+| `ACCESS_DECISION_COOLDOWN_DAYS` | 权限申请被决断后的冷却天数（0 关闭，默认 7） |
 | `GRANT_EXPIRE_CLEANUP_SECONDS` | 权限过期后台清理周期（秒，0 关闭，默认 3600） |
 | `MONITOR_ALERT_*` | 监控超阈值告警：评估周期 / 接收人 / 冷却时长 / 四类阈值 |
 
@@ -52,7 +54,7 @@ uv run backend
 uv run pytest
 ```
 
-覆盖：缓存滑动窗口语义、HTML 白名单清洗、配置契约（JWT 校验 / CORS 通配展开）、授权参数归一化。
+覆盖：缓存滑动窗口语义、HTML 白名单清洗、配置契约（JWT 校验 / CORS 通配展开）、授权参数归一化、审计导出 Excel 序列化。
 
 ## 主要模块
 
@@ -66,3 +68,5 @@ uv run pytest
 | `services/monitor_alerts.py` | 跨 LPAR 监控采样评估与超阈值告警（SSE 即时推送通知） |
 | `core/notify_bus.py` | 通知事件总线：SSE 连接与通知写入点之间的进程内 pub/sub |
 | `core/cache.py` | TTL 缓存与近似滑动窗口计数（登录限流） |
+
+使用提示：`/api/v1/admin/audit-logs/export/excel` 复用列表同款过滤条件导出一万行内审计记录（需 `SYSTEM` 权限）；本次导出动作本身会记 `EXPORT_AUDIT` 审计。

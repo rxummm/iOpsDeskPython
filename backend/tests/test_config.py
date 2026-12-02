@@ -53,6 +53,37 @@ class TestCorsExpansion:
         assert "http://127.0.0.1:5173" in origins
 
 
+class TestCorsMethods:
+    def test_default_all(self):
+        settings = _settings()
+        assert settings.cors_method_list() == ["*"]
+        assert settings.cors_header_list() == ["*"]
+
+    def test_explicit_methods_uppercased(self):
+        settings = _settings({"cors_allowed_methods": "get, post, options"})
+        assert settings.cors_method_list() == ["GET", "POST", "OPTIONS"]
+
+    def test_explicit_headers_kept(self):
+        settings = _settings({"cors_allowed_headers": "content-type, x-trace-id"})
+        assert settings.cors_header_list() == ["content-type", "x-trace-id"]
+
+    def test_empty_resolves_all(self):
+        settings = _settings({"cors_allowed_methods": "", "cors_allowed_headers": ""})
+        assert settings.cors_method_list() == ["*"]
+        assert settings.cors_header_list() == ["*"]
+
+
+class TestAccessCooldown:
+    def test_default_days(self):
+        assert _settings().access_decision_cooldown_days == 7
+
+    def test_custom_days(self):
+        assert _settings({"access_decision_cooldown_days": 3}).access_decision_cooldown_days == 3
+
+    def test_zero_disables(self):
+        assert _settings({"access_decision_cooldown_days": 0}).access_decision_cooldown_days == 0
+
+
 class TestParseIsoDatetime:
     def test_full_datetime(self):
         assert parse_iso_datetime("2026-12-31T23:59:59") == datetime(2026, 12, 31, 23, 59, 59)

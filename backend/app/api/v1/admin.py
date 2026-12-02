@@ -4,10 +4,13 @@
 - 权限配置：菜单 CRUD / 路由同步 / 缓存重载 / 错误码重载
 - 授权管理：批量授权 / 撤销 / 审批人管理
 - 安全管理：会话吊销 / 登录解锁
-- 审计日志查询（只读）
+- 审计日志查询（只读）与 Excel 导出
 """
 
-from fastapi import APIRouter, Request
+import io
+
+import openpyxl
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.errors import BusinessException, ErrorCode, get_error_code_registry
@@ -404,3 +407,45 @@ def list_audit_logs(request: Request, username: str | None = None, action: str |
         from_time=from_, to_time=to, page=page, size=size,
     )
     return {"code": 0, "message": "success", "data": result}
+
+
+@router.get("/audit-logs/export/excel")
+def export_audit_logs(request: Request, username: str | None = None, action: str | None = None,
+                      server: str | None = None, traceId: str | None = None,
+                      from_: str | None = None, to: str | None = None):
+    """审计日志 Excel 导出：复用与列表一致的过滤条件，忽略分页。
+
+    上限 1 万行；写操作审计由 audit_service 自动落库（目标 action 记 EXPORT_AUDIT）。
+    """
+    require_can_use(request, _SYSTEM_KEY)
+    rows = get_audit_service().query_for_export(
+        username=username, action=action, server=server, trace_id=traceId,
+        from_time=from_, to_time=to,
+    )
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "audit_logs"
+    headers = ["ID", "TRACE_ID", "USERNAME", "ACTION", "TARGET", "SERVER", "IP", "RESULT", "DETAIL", "CREATE_TIME"]
+    ws.append(headers)
+    for row in rows:
+        ws.append([
+            row.get("id"),
+            row.get("trace_id") or "",
+            row.get("username") or "",
+            row.get("action") or "",
+            row.get("target") or "",
+            row.get("server") or "",
+            row.get("ip") or "",
+            row.get("result") or "",
+            row.get("detail") or "",
+            fmt_datetime(row.get("create_time")) or "",
+        ])
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    get_audit_service().log_request(request, "EXPORT_AUDIT", target="audit_logs")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="audit_logs.xlsx"'},
+    )

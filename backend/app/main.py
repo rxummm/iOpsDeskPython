@@ -38,8 +38,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list() or ["*"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=settings.cors_method_list(),
+    allow_headers=settings.cors_header_list(),
 )
 app.add_middleware(create_auth_middleware)
 

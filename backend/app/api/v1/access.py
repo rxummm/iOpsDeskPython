@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.core.errors import BusinessException, ErrorCode
 from app.core.serde import fmt_datetime
+from app.core.config import get_settings
 from app.repo import access_data as repo
 from app.repo import business_data as bd
 from app.repo.tables import find_menu_by_key, select_all_menus
@@ -119,8 +120,12 @@ def submit_request(request: Request, payload: AccessRequestPayload):
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND, "菜单不存在或不可用")
     if repo.has_pending_request(user.username, menu_key):
         raise BusinessException(ErrorCode.BAD_REQUEST, "该权限已有待审批的申请，请勿重复提交")
-    if repo.recent_decided(user.username, menu_key):
-        raise BusinessException(ErrorCode.BAD_REQUEST, "同一权限 7 天内已申请过，请勿重复提交")
+    cooldown_days = get_settings().access_decision_cooldown_days
+    if cooldown_days > 0 and repo.recent_decided(user.username, menu_key, cooldown_days):
+        raise BusinessException(
+            ErrorCode.BAD_REQUEST,
+            f"同一权限 {cooldown_days} 天内已申请过，请勿重复提交",
+        )
     request_id = repo.insert_request(
         user.username, menu_key, payload.reason.strip(), payload.expireDays
     )

@@ -54,6 +54,9 @@ class Settings(BaseSettings):
 
     # CORS：允许的可信来源；`:[*]` 表示任意端口（本地 Vite 调试用），后端会展开
     cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:[*],http://127.0.0.1:[*]"
+    # 允许的请求方法与头；可显式收紧为如 "GET,POST,OPTIONS"，默认 `*` 全部放行
+    cors_allowed_methods: str = "*"
+    cors_allowed_headers: str = "*"
 
     # 登录 IP 限流
     login_rate_limit_client_ip_source: str = "remote-addr"
@@ -65,6 +68,9 @@ class Settings(BaseSettings):
 
     # 用户令牌版本本地缓存秒数（强制下线的跨节点生效延迟上限）
     auth_token_version_cache_seconds: int = 10
+
+    # 权限申请被决断后的冷却天数：同 (user, menu) 在冷却期内禁止再次申请；0 表示不限制
+    access_decision_cooldown_days: int = 7
 
     # 错误码文案热加载刷新周期（毫秒）
     error_code_refresh_ms: int = 60000
@@ -113,6 +119,20 @@ class Settings(BaseSettings):
             else:
                 expanded.append(origin)
         return expanded
+
+    def cors_method_list(self) -> list[str]:
+        """CORS 允许方法，`*` 代表全放行（Starlette 对 allow_credentials 无碍）。"""
+        value = (self.cors_allowed_methods or "").strip()
+        if value in ("", "*"):
+            return ["*"]
+        return [method.strip().upper() for method in value.split(",") if method.strip()]
+
+    def cors_header_list(self) -> list[str]:
+        """CORS 允许头，`*` 代表全放行。"""
+        value = (self.cors_allowed_headers or "").strip()
+        if value in ("", "*"):
+            return ["*"]
+        return [header.strip() for header in value.split(",") if header.strip()]
 
 
 @lru_cache

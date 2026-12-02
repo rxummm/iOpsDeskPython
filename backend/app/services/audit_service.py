@@ -151,6 +151,44 @@ class AuditService:
             })
         return {"records": records, "total": total, "page": page, "size": size}
 
+    def query_for_export(self, *, username: Optional[str] = None, action: Optional[str] = None,
+                         server: Optional[str] = None, trace_id: Optional[str] = None,
+                         from_time: Optional[str] = None, to_time: Optional[str] = None,
+                         limit: int = 10000) -> list[dict]:
+        """审计导出：与 query 相同的过滤条件，但忽略分页（上限保护）。
+
+        返回整型/字符串原始行，统一由调用方序列化导出，避免超大结果集入内存。
+        """
+        where = []
+        params: dict = {"limit": max(1, min(limit, 100000))}
+        if username:
+            where.append("UPPER(USERNAME) = :username")
+            params["username"] = username.upper()
+        if action:
+            where.append("ACTION = :action")
+            params["action"] = action.upper()
+        if server:
+            where.append("UPPER(SERVER) = :server")
+            params["server"] = server.upper()
+        if trace_id:
+            where.append("TRACE_ID LIKE :trace_id")
+            params["trace_id"] = f"%{trace_id.strip()}%"
+        if from_time:
+            where.append("CREATE_TIME >= :from_time")
+            params["from_time"] = from_time
+        if to_time:
+            where.append("CREATE_TIME <= :to_time")
+            params["to_time"] = to_time
+        clause = ("WHERE " + " AND ".join(where)) if where else ""
+        data_sql = (
+            f"SELECT ID, TRACE_ID, USERNAME, ACTION, TARGET, SERVER, IP, RESULT, DETAIL, CREATE_TIME "
+            f"FROM audit_log {clause} ORDER BY CREATE_TIME DESC, ID DESC LIMIT :limit"
+        )
+        engine = get_control_engine()
+        with engine.connect() as conn:
+            rows = conn.execute(text(data_sql), params).fetchall()
+        return [dict(row._mapping) for row in rows]
+
     @staticmethod
     def _fmt(value) -> str:
         if value is None:
