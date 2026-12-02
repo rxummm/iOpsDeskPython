@@ -221,8 +221,8 @@ const {
 const stats = ref([])
 async function loadStats() {
   try {
-    const response = await getOrderStats()
-    stats.value = Array.isArray(response?.data) ? response.data : []
+    const data = unwrap(await getOrderStats())
+    stats.value = Array.isArray(data) ? data : []
   } catch (_) {
     stats.value = []
   }
@@ -314,6 +314,13 @@ async function doExport(type) {
     const query = cleanParams({ ...params })
     const blob = type === 'pdf' ? await exportPdf(query) : await exportExcel(query)
     downloadBlob(blob, type === 'pdf' ? 'orders.pdf' : 'orders.xlsx')
+    // 导出有行数上限，超限是截断而不是报错：不提示的话用户会以为导出了全量
+    const meta = blob?.exportMeta
+    if (meta?.truncated) {
+      ElMessage.warning(t('orders.exportTruncated', { rows: meta.rows, limit: meta.limit }))
+    } else if (meta?.rows) {
+      ElMessage.success(t('orders.exportDone', { rows: meta.rows }))
+    }
   } catch (error) {
     showError(error, 'common.exportFailed')
   }

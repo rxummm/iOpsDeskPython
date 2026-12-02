@@ -17,6 +17,10 @@ dependencies = [
     "pyjwt>=2.10.1",
     "cachetools>=5.5.0",
     "openpyxl>=3.1",
+    "reportlab>=4.0",
+    "tzdata>=2024.1",
+    # UploadFile / multipart 表单运行必需（此前只在本地 venv 里手工装过，fresh 环境会启动失败）
+    "python-multipart>=0.0.18",
 ]
 
 [project.scripts]

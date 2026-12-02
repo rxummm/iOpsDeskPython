@@ -271,7 +271,9 @@
     "importSummary": "{total} rows, {success} succeeded, {fail} failed",
     "importAllSuccess": "All rows imported",
     "rowNo": "Row",
-    "errorMessage": "Error"
+    "errorMessage": "Error",
+    "exportDone": "Exported {rows} rows",
+    "exportTruncated": "Result exceeds the export limit: only the first {rows} rows were exported (limit {limit}). Narrow the filters and export again."
   },
   "inventory": {
     "itemNo": "Item No.",

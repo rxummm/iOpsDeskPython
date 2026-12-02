@@ -239,6 +239,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=settings.cors_method_list(),
     allow_headers=settings.cors_header_list(),
+    # 导出接口用响应头回传行数/截断标记，浏览器端需要能读到
+    expose_headers=["X-Trace-Id", "X-Export-Rows", "X-Export-Limit", "X-Export-Truncated"],
 )
 app.add_middleware(create_security_headers_middleware)
 app.add_middleware(TraceMiddleware)

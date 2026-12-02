@@ -68,9 +68,14 @@ def query_orders(page: int, size: int, customer_name: Optional[str] = None,
 
 
 def query_orders_for_export(customer_name: Optional[str] = None,
-                            status: Optional[str] = None) -> list[OrderRow]:
+                            status: Optional[str] = None,
+                            limit: Optional[int] = None) -> list[OrderRow]:
     where, params = _order_where(customer_name, status)
     sql = f"SELECT {_ORDER_COLS} FROM orders {where} ORDER BY ORDER_ID DESC"
+    if limit:
+        # 导出必须有上限（M5）：否则全表入内存，数据量一大就会打满进程
+        params["limit"] = int(limit)
+        sql += " LIMIT :limit"
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
     return [_to_order(r) for r in rows]

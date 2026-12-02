@@ -9,13 +9,17 @@
 import io
 import re
 from decimal import Decimal, InvalidOperation
+from html import unescape
 
 import openpyxl
 from fastapi import APIRouter, File, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from app.core.config import get_settings
 from app.core.errors import BusinessException, ErrorCode
 from app.core.htmlsanitizer import sanitize_html
+from app.core.pagination import paginate
 from app.core.serde import fmt_datetime, fmt_number
 from app.repo import business_data as repo
 from app.services.audit_service import get_audit_service
@@ -39,7 +43,8 @@ _EXPORT_HEADERS = [
 
 class OrderCreatePayload(BaseModel):
     customerName: str = Field(..., min_length=1, max_length=128)
-    amount: float = Field(..., ge=0)
+    # 金额用 Decimal 接收（M11）：先转 float 再转 Decimal 会在解析/舍入时丢精度
+    amount: Decimal = Field(..., ge=0)
     status: str = Field(..., min_length=1)
     remarkHtml: str = Field(default="", max_length=4096)
 
@@ -68,19 +73,30 @@ def _validate_status(status: str) -> str:
     return value
 
 
-def _pagination(page: int, size: int) -> tuple[int, int]:
-    page = page if page and page > 0 else 1
-    if size and (size < 1 or size > 1000):
-        raise BusinessException(ErrorCode.BAD_REQUEST, "size 必须在 1..1000 之间")
-    size = size if size and size > 0 else 10
-    return page, size
+def _plain_text(value: str | None) -> str:
+    """富文本 -> 纯文本：PDF 单元格里不能直接放 HTML（H1）。"""
+    if not value:
+        return ""
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", value))).strip()
+
+
+def _export_meta_headers(exported: int, total: int, limit: int) -> dict:
+    """导出带上限，超限是截断而非报错：把行数与是否截断放进响应头。
+
+    用户看到 20000 行的文件无法判断是不是全量，前端据此提示「已导出前 N 行」。
+    """
+    return {
+        "X-Export-Rows": str(exported),
+        "X-Export-Limit": str(limit),
+        "X-Export-Truncated": "true" if total > exported else "false",
+    }
 
 
 @router.get("")
 def list_orders(request: Request, page: int = 1, size: int = 10,
                 customerName: str | None = None, status: str | None = None):
     require_can_use(request, "ORDER")
-    page, size = _pagination(page, size)
+    page, size = paginate(page, size, default_size=10)
     if status:
         status = _validate_status(status)
     records = repo.query_orders(page, size, customerName, status)
@@ -117,7 +133,9 @@ def export_excel(request: Request, customerName: str | None = None, status: str 
     require_can_use(request, "ORDER")
     if status:
         status = _validate_status(status)
-    rows = repo.query_orders_for_export(customerName, status)
+    limit = get_settings().order_export_max_rows
+    rows = repo.query_orders_for_export(customerName, status, limit=limit)
+    total = repo.count_orders(customerName, status)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "orders"
@@ -140,8 +158,26 @@ def export_excel(request: Request, customerName: str | None = None, status: str 
     return Response(
         content=buffer.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="orders.xlsx"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="orders.xlsx"',
+            **_export_meta_headers(len(rows), total, limit),
+        },
     )
+
+
+_CJK_FONT = "STSong-Light"
+
+
+def _ensure_cjk_font() -> str:
+    """注册 reportlab 自带的 CJK CID 字体，否则中文会渲染成空白（H1）。"""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    try:
+        pdfmetrics.getFont(_CJK_FONT)
+    except Exception:
+        pdfmetrics.registerFont(UnicodeCIDFont(_CJK_FONT))
+    return _CJK_FONT
 
 
 @router.get("/export/pdf")
@@ -149,12 +185,15 @@ def export_pdf(request: Request, customerName: str | None = None, status: str | 
     require_can_use(request, "ORDER")
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     if status:
         status = _validate_status(status)
-    rows = repo.query_orders_for_export(customerName, status)
+    limit = get_settings().order_export_max_rows
+    rows = repo.query_orders_for_export(customerName, status, limit=limit)
+    total = repo.count_orders(customerName, status)
+    font = _ensure_cjk_font()
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=landscape(A4),
@@ -162,15 +201,16 @@ def export_pdf(request: Request, customerName: str | None = None, status: str | 
         title="orders",
     )
     styles = getSampleStyleSheet()
-    story = [Paragraph("Orders", styles["Title"]), Spacer(1, 12)]
+    title_style = ParagraphStyle("CJKTitle", parent=styles["Title"], fontName=font)
+    story = [Paragraph("Orders", title_style), Spacer(1, 12)]
     data = [[header for header, _ in _EXPORT_HEADERS]]
     for r in rows:
         data.append([
             r.order_id,
             r.customer_name or "",
-            f"{float(r.amount or 0):.2f}" if r.amount is not None else "",
+            f"{r.amount:.2f}" if r.amount is not None else "",
             r.status or "",
-            (r.remark_html or ""),
+            _plain_text(r.remark_html),
             r.version,
             fmt_datetime(r.create_time) or "",
             fmt_datetime(r.update_time) or "",
@@ -179,7 +219,7 @@ def export_pdf(request: Request, customerName: str | None = None, status: str | 
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E7E9EB")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
+        ("FONTNAME", (0, 0), (-1, -1), font),
         ("FONTSIZE", (0, 0), (-1, -1), 8),
     ]))
     story.append(table)
@@ -189,15 +229,21 @@ def export_pdf(request: Request, customerName: str | None = None, status: str | 
     return Response(
         content=buffer.getvalue(),
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="orders.pdf"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="orders.pdf"',
+            **_export_meta_headers(len(rows), total, limit),
+        },
     )
 
 
-@router.post("/import/excel")
-async def import_excel(request: Request, file: UploadFile = File(...)):
-    require_can_use(request, "ORDER")
+def _import_workbook(content: bytes) -> int:
+    """在工作线程中解析并写入导入数据（H6）。
+
+    此函数里全部是同步阻塞操作（openpyxl 解析 + 逐行 INSERT），必须在锚点线程池
+    里运行；放在 `async def` 路由中会阻塞整个事件循环。
+    """
+    settings = get_settings()
     try:
-        content = await file.read()
         workbook = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
     except Exception:
         raise BusinessException(ErrorCode.BAD_REQUEST, "无法解析 Excel 文件，请使用系统导出的模板")
@@ -208,6 +254,12 @@ async def import_excel(request: Request, file: UploadFile = File(...)):
     all_rows = list(ws.iter_rows(values_only=True))
     if not all_rows:
         raise BusinessException(ErrorCode.BAD_REQUEST, "Excel 文件为空")
+    data_rows = len(all_rows) - 1
+    if data_rows > settings.order_import_max_rows:
+        raise BusinessException(
+            ErrorCode.BAD_REQUEST,
+            f"导入行数超限（{data_rows} > {settings.order_import_max_rows}）",
+        )
 
     errors: list[dict] = []
     valid_rows: list[dict] = []
@@ -233,7 +285,15 @@ async def import_excel(request: Request, file: UploadFile = File(...)):
         if amount_value is None or amount_value < 0:
             errors.append({"row": index, "field": "amount", "message": "金额必须大于等于 0"})
             continue
-        status_value = _validate_status(status_raw)
+        try:
+            status_value = _validate_status(status_raw)
+        except BusinessException as exc:
+            # 单行状态非法不能中断整个导入（M4）：收集到错误清单，最后统一返回
+            errors.append({
+                "row": index, "field": "status",
+                "message": exc.message or f"未知的订单状态: {status_raw}",
+            })
+            continue
         valid_rows.append({
             "customerName": customer_name,
             "amount": amount_value,
@@ -245,16 +305,31 @@ async def import_excel(request: Request, file: UploadFile = File(...)):
         raise BusinessException(
             ErrorCode.BAD_REQUEST,
             f"导入失败：{len(errors)} 行数据有误",
-            {"total": len(all_rows) - 1, "success": 0, "errors": errors},
+            {"total": data_rows, "success": 0, "errors": errors},
         )
 
     for payload in valid_rows:
         repo.insert_order(payload["customerName"], payload["amount"],
                           payload["status"], payload["remarkHtml"])
-    get_audit_service().log_request(request, "IMPORT_EXCEL", target=f"orders({len(valid_rows)} 行)")
+    return len(valid_rows)
+
+
+@router.post("/import/excel")
+async def import_excel(request: Request, file: UploadFile = File(...)):
+    require_can_use(request, "ORDER")
+    content = await file.read()
+    max_bytes = get_settings().order_import_max_bytes
+    if len(content) > max_bytes:
+        raise BusinessException(
+            ErrorCode.BAD_REQUEST, f"文件过大（上限 {max_bytes // (1024 * 1024)} MB）"
+        )
+    if not content:
+        raise BusinessException(ErrorCode.BAD_REQUEST, "Excel 文件为空")
+    imported = await run_in_threadpool(_import_workbook, content)
+    get_audit_service().log_request(request, "IMPORT_EXCEL", target=f"orders({imported} 行)")
     return {
         "code": 0, "message": "success",
-        "data": {"total": len(valid_rows), "success": len(valid_rows), "errors": []},
+        "data": {"total": imported, "success": imported, "errors": []},
     }
 
 
@@ -264,7 +339,7 @@ def create_order(request: Request, payload: OrderCreatePayload):
     status = _validate_status(payload.status)
     row = repo.insert_order(
         payload.customerName.strip(),
-        Decimal(str(payload.amount)),
+        payload.amount,
         status,
         sanitize_html(payload.remarkHtml or ""),
     )
@@ -281,7 +356,7 @@ def update_order(order_id: int, request: Request, payload: OrderUpdatePayload):
     affected = repo.update_order(
         order_id,
         payload.customerName.strip(),
-        Decimal(str(payload.amount)),
+        payload.amount,
         status,
         sanitize_html(payload.remarkHtml or ""),
         payload.version,

@@ -271,7 +271,9 @@
     "importSummary": "共 {total} 行，成功 {success} 行，失败 {fail} 行",
     "importAllSuccess": "全部导入成功",
     "rowNo": "行号",
-    "errorMessage": "错误信息"
+    "errorMessage": "错误信息",
+    "exportDone": "已导出 {rows} 行",
+    "exportTruncated": "数据超过导出上限，仅导出前 {rows} 行（上限 {limit} 行），请缩小筛选范围后重新导出"
   },
   "inventory": {
     "itemNo": "物料编码",

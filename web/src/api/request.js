@@ -54,7 +54,20 @@ request.interceptors.response.use(
   (response) => {
     // Binary downloads bypass envelope handling entirely.
     if (response.config.responseType === 'blob') {
-      return response.data
+      // 导出接口用响应头回传行数/截断标记，而调用方只拿到 blob：
+      // 把这几项挂到 blob 上，页面才能提示「已导出前 N 行」。
+      const blob = response.data
+      const headers = response.headers || {}
+      try {
+        blob.exportMeta = {
+          rows: Number(headers['x-export-rows'] || 0),
+          limit: Number(headers['x-export-limit'] || 0),
+          truncated: String(headers['x-export-truncated'] || '') === 'true',
+        }
+      } catch (_) {
+        // 极端环境（Blob 不可扩展）下忽略，导出本身仍然成功
+      }
+      return blob
     }
 
     const body = response.data
