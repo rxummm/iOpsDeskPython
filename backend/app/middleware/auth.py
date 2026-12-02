@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
+from app.core.logging_setup import bind_log_context
 from app.db.as400_servers import get_as400_servers
 from app.db.server_context import set_server as context_set_server
 from app.security.cookies import ACCESS, SERVER, read
@@ -35,13 +36,16 @@ class AuthAndRoutingMiddleware(BaseHTTPMiddleware):
             request.state.user = user
             if user.server and self.servers.contains(user.server):
                 context_set_server(user.server)
+            bind_log_context(username=user.username, server=user.server)
         else:
             request.state.user = None
             requested = read(request, SERVER)
             if self.servers.contains(requested):
-                context_set_server(self.servers.normalize(requested))
+                server = self.servers.normalize(requested)
             else:
-                context_set_server(self.servers.get_default_server())
+                server = self.servers.get_default_server()
+            context_set_server(server)
+            bind_log_context(server=server)
 
         response = await call_next(request)
         return response

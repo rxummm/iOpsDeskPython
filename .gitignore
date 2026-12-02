@@ -13,6 +13,10 @@ venv/
 build/
 *.egg-info
 
+# ---- 运行期日志 ----
+backend/logs/
+*.log
+
 # ---- 前端构建产物与依赖 ----
 node_modules/
 web/node_modules/
