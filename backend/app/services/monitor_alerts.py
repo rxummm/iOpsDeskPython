@@ -90,9 +90,8 @@ class MonitorAlertService:
         sys_rows = bd.query_monitor_system()
         if sys_rows:
             row = sys_rows[0]
-            # row 结构: SYS_ID, SERVER_NAME, SYS_STATUS, ACTIVE_JOBS, DISK_USED_PERCENT, MEM_USED_PERCENT, COLLECT_TIME
-            disk = _to_float(row[4])
-            mem = _to_float(row[5])
+            disk = _to_float(row["diskUsedPercent"])
+            mem = _to_float(row["memUsedPercent"])
             if disk is not None and disk >= s.monitor_disk_threshold:
                 if self._bump(server, "DISK", f"[告警] {server} 磁盘使用率异常",
                               f"磁盘使用率 {disk:.1f}% >= 阈值 {s.monitor_disk_threshold}%"):
@@ -106,10 +105,10 @@ class MonitorAlertService:
         perf_rows = bd.query_monitor_performance()
         if perf_rows:
             for row in perf_rows:
-                name = str(row[2] or "").upper()
+                name = str(row["metricName"] or "").upper()
                 if "CPU" not in name:
                     continue
-                cpu = _to_float(row[3])
+                cpu = _to_float(row["metricValue"])
                 if cpu is not None and cpu >= s.monitor_cpu_threshold:
                     if self._bump(server, "CPU", f"[告警] {server} CPU 使用率异常",
                                   f"指标 {name} 值 {cpu:.1f} >= 阈值 {s.monitor_cpu_threshold}"):
@@ -120,9 +119,8 @@ class MonitorAlertService:
         msg_rows = bd.query_monitor_messages()
         if msg_rows:
             row = msg_rows[0]
-            # row 结构: MSG_ID, SERVER_NAME, QUEUE_NAME, MSG_COUNT, OLDEST_MSG_MINUTES, STATUS, CREATE_TIME
-            count = _to_int(row[3])
-            queue_name = row[2]
+            count = _to_int(row["msgCount"])
+            queue_name = row["queueName"]
             if count is not None and count >= s.monitor_queue_threshold:
                 if self._bump(server, "QUEUE", f"[告警] {server} 消息队列积压",
                               f"队列 {queue_name} 积压 {count} 条 >= 阈值 {s.monitor_queue_threshold}"):
@@ -132,14 +130,13 @@ class MonitorAlertService:
         job_rows = bd.query_monitor_jobs()
         if job_rows:
             for row in job_rows:
-                # row 结构: JOB_ID, SERVER_NAME, JOB_NAME, JOB_STATUS, ELAPSED_SECONDS, CPU_PERCENT, CREATE_TIME
-                elapsed = _to_float(row[4])
+                elapsed = _to_float(row["elapsedSeconds"])
                 if elapsed is None:
                     continue
                 duration_minutes = elapsed / 60.0
                 if duration_minutes >= s.monitor_job_duration_minutes:
                     if self._bump(server, "JOB", f"[告警] {server} 作业执行超时",
-                                  f"作业 {row[2]} 已执行 {duration_minutes:.0f} 分钟 >= 阈值 {s.monitor_job_duration_minutes}"):
+                                  f"作业 {row['jobName']} 已执行 {duration_minutes:.0f} 分钟 >= 阈值 {s.monitor_job_duration_minutes}"):
                         fired.append("作业超时")
                 break
         return fired

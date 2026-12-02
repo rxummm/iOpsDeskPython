@@ -459,44 +459,54 @@ def delete_location(location_id: int) -> bool:
 
 # ---------------------------------------------------------------- monitor（最近 200 条）
 
-def query_monitor_jobs() -> list:
+# 列顺序的单一真相：SELECT、对外字段名、后台告警都从这里取。
+# 此前三处各自写死（SQL 列顺序 / 接口字段元组 / 告警按下标取值），
+# 任意一处增删列都会让另外两处静默错位。
+MONITOR_JOB_FIELDS = ("id", "serverName", "jobName", "jobStatus", "elapsedSeconds", "cpuPercent", "createTime")
+MONITOR_PERF_FIELDS = ("id", "serverName", "metricName", "metricValue", "unit", "sampleTime")
+MONITOR_MSG_FIELDS = ("id", "serverName", "queueName", "msgCount", "oldestMsgMinutes", "status", "createTime")
+MONITOR_SYS_FIELDS = ("id", "serverName", "sysStatus", "activeJobs", "diskUsedPercent", "memUsedPercent", "collectTime")
+
+# 展示时需要按时区换算的列
+MONITOR_TIME_FIELDS = ("createTime", "sampleTime", "collectTime")
+
+
+def _monitor_records(sql: str, fields: tuple[str, ...]) -> list[dict]:
+    with current_business_conn() as conn:
+        rows = conn.execute(text(sql)).fetchall()
+    return [dict(zip(fields, row)) for row in rows]
+
+
+def query_monitor_jobs() -> list[dict]:
     sql = (
         "SELECT JOB_ID, SERVER_NAME, JOB_NAME, JOB_STATUS, ELAPSED_SECONDS, CPU_PERCENT, CREATE_TIME "
         "FROM monitor_job ORDER BY CREATE_TIME DESC, JOB_ID DESC LIMIT 200"
     )
-    with current_business_conn() as conn:
-        rows = conn.execute(text(sql)).fetchall()
-    return [list(r) for r in rows]
+    return _monitor_records(sql, MONITOR_JOB_FIELDS)
 
 
-def query_monitor_performance() -> list:
+def query_monitor_performance() -> list[dict]:
     sql = (
         "SELECT PERF_ID, SERVER_NAME, METRIC_NAME, METRIC_VALUE, UNIT, SAMPLE_TIME "
         "FROM monitor_perf ORDER BY SAMPLE_TIME DESC, PERF_ID DESC LIMIT 200"
     )
-    with current_business_conn() as conn:
-        rows = conn.execute(text(sql)).fetchall()
-    return [list(r) for r in rows]
+    return _monitor_records(sql, MONITOR_PERF_FIELDS)
 
 
-def query_monitor_messages() -> list:
+def query_monitor_messages() -> list[dict]:
     sql = (
         "SELECT MSG_ID, SERVER_NAME, QUEUE_NAME, MSG_COUNT, OLDEST_MSG_MINUTES, STATUS, CREATE_TIME "
         "FROM monitor_msg ORDER BY CREATE_TIME DESC, MSG_ID DESC LIMIT 200"
     )
-    with current_business_conn() as conn:
-        rows = conn.execute(text(sql)).fetchall()
-    return [list(r) for r in rows]
+    return _monitor_records(sql, MONITOR_MSG_FIELDS)
 
 
-def query_monitor_system() -> list:
+def query_monitor_system() -> list[dict]:
     sql = (
         "SELECT SYS_ID, SERVER_NAME, SYS_STATUS, ACTIVE_JOBS, DISK_USED_PERCENT, MEM_USED_PERCENT, COLLECT_TIME "
         "FROM monitor_sys ORDER BY COLLECT_TIME DESC, SYS_ID DESC LIMIT 200"
     )
-    with current_business_conn() as conn:
-        rows = conn.execute(text(sql)).fetchall()
-    return [list(r) for r in rows]
+    return _monitor_records(sql, MONITOR_SYS_FIELDS)
 
 
 # ---------------------------------------------------------------- notification（按用户名，业务库）

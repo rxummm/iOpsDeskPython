@@ -31,7 +31,10 @@ class As400Servers:
                 raise ValueError(f"真实 AS400 模式必须为每个 LPAR 配置 server-hosts，缺失: {missing}")
 
     def contains(self, server: str | None) -> bool:
-        return server is not None and self._norm(server) in self._servers
+        # 显式拒绝空值：_norm 会把空串回落成默认服务器，导致 contains("") 为真（L2）
+        if server is None or not str(server).strip():
+            return False
+        return self._norm(server) in self._servers
 
     def normalize(self, server: str | None) -> str:
         return self.default_server if server is None else self._norm(server)
@@ -41,6 +44,21 @@ class As400Servers:
         if not db:
             raise ValueError(f"未配置 AS400 服务器对应的数据库: {server}")
         return db
+
+    def server_of(self, database: str | None) -> str | None:
+        """库名 -> LPAR 名（database_of 的反向查询）。
+
+        模拟模式下监控表 SERVER_NAME 存的是 MySQL 库名，而界面列头是「服务器」，
+        接口层需要把库名换回 LPAR；真实 AS400 模式没有这层映射，返回 None
+        由调用方原样保留。
+        """
+        name = (database or "").strip().lower()
+        if not name:
+            return None
+        for server, mapped in self._databases.items():
+            if mapped.lower() == name:
+                return server
+        return None
 
     def host_of(self, server: str) -> str:
         host = self._hosts.get(self.normalize(server))

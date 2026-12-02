@@ -1,5 +1,6 @@
 """MonitorAlertService 告警评估语义测试。
 
+repo 返回带字段名的字典（字段元组在 business_data 里定义），
 通过 monkeypatch 替换业务库查询与通知写入，聚焦纯逻辑：
 阈值判断、冷却去重、（server, 指标）状态隔离、无接收人时静默。
 """
@@ -53,7 +54,7 @@ def test_no_rows_triggers_nothing(monkeypatch):
 
 def test_disk_threshold_fires_once(monkeypatch):
     sys_rows = [
-        [1, "US400CND", "UP", 10, 95.0, 50.0, None],   # DISK 95 >= 90
+        {"diskUsedPercent": 95.0, "memUsedPercent": 50.0},  # DISK 95 >= 90
     ]
     service, captured = _service(monkeypatch, sys_rows=sys_rows)
     fired = service._scan_server("US400CND")
@@ -66,7 +67,7 @@ def test_disk_threshold_fires_once(monkeypatch):
 
 def test_mem_threshold_fires(monkeypatch):
     sys_rows = [
-        [1, "US400CND", "UP", 10, 30.0, 92.0, None],
+        {"diskUsedPercent": 30.0, "memUsedPercent": 92.0},
     ]
     service, captured = _service(monkeypatch, sys_rows=sys_rows)
     fired = service._scan_server("US400CND")
@@ -75,7 +76,7 @@ def test_mem_threshold_fires(monkeypatch):
 
 
 def test_cooldown_suppresses_repeat(monkeypatch):
-    sys_rows = [[1, "US400CND", "UP", 10, 95.0, 50.0, None]]
+    sys_rows = [{"diskUsedPercent": 95.0, "memUsedPercent": 50.0}]
     service, captured = _service(monkeypatch, sys_rows=sys_rows)
     first = service._scan_server("US400CND")
     second = service._scan_server("US400CND")  # 冷却期内不应重复
@@ -86,7 +87,7 @@ def test_cooldown_suppresses_repeat(monkeypatch):
 
 def test_cooldown_keyed_by_server(monkeypatch):
     """(server, 指标) 状态隔离：不同 LPAR 同阈值应各自触发。"""
-    sys_rows = [[1, "US400CND", "UP", 10, 95.0, 50.0, None]]
+    sys_rows = [{"diskUsedPercent": 95.0, "memUsedPercent": 50.0}]
     service, captured = _service(monkeypatch, sys_rows=sys_rows)
     fired_a = service._scan_server("US400CND")
     fired_b = service._scan_server("US400CNA")  # 另一台 LPAR 同样超阈值
@@ -97,7 +98,7 @@ def test_cooldown_keyed_by_server(monkeypatch):
 
 def test_cpu_from_perf_fires(monkeypatch):
     perf_rows = [
-        [1, "US400CND", "CPU_PERCENT", 97.0, "%", None],
+        {"metricName": "CPU_PERCENT", "metricValue": 97.0},
     ]
     service, captured = _service(monkeypatch, perf_rows=perf_rows)
     fired = service._scan_server("US400CND")
@@ -107,7 +108,7 @@ def test_cpu_from_perf_fires(monkeypatch):
 
 def test_perf_non_cpu_ignored(monkeypatch):
     perf_rows = [
-        [1, "US400CND", "IO_QUEUE", 97.0, "%", None],
+        {"metricName": "IO_QUEUE", "metricValue": 97.0},
     ]
     service, captured = _service(monkeypatch, perf_rows=perf_rows)
     fired = service._scan_server("US400CND")
@@ -116,7 +117,7 @@ def test_perf_non_cpu_ignored(monkeypatch):
 
 
 def test_queue_threshold_fires(monkeypatch):
-    msg_rows = [[1, "US400CND", "MSG.Q1", 5000, 10, "ACTIVE", None]]
+    msg_rows = [{"queueName": "MSG.Q1", "msgCount": 5000}]
     service, captured = _service(monkeypatch, msg_rows=msg_rows)
     fired = service._scan_server("US400CND")
     assert "队列积压" in fired
@@ -125,7 +126,7 @@ def test_queue_threshold_fires(monkeypatch):
 
 def test_job_duration_fires(monkeypatch):
     # ELAPSED_SECONDS = 121*60 = 7260 >= 120 分钟
-    job_rows = [[1, "US400CND", "JOB_X", "RUNNING", 7260.0, 10.0, None]]
+    job_rows = [{"jobName": "JOB_X", "elapsedSeconds": 7260.0}]
     service, captured = _service(monkeypatch, job_rows=job_rows)
     fired = service._scan_server("US400CND")
     assert "作业超时" in fired
@@ -143,7 +144,7 @@ def test_no_receivers_silent(monkeypatch):
 
     monkeypatch.setattr(ma.bd, "insert_notification", fake_insert)
     monkeypatch.setattr(ma.bd, "query_monitor_system",
-                        lambda: [[1, "US400CND", "UP", 10, 95.0, 50.0, None]])
+                        lambda: [{"diskUsedPercent": 95.0, "memUsedPercent": 50.0}])
     monkeypatch.setattr(ma.bd, "query_monitor_performance", lambda: [])
     monkeypatch.setattr(ma.bd, "query_monitor_messages", lambda: [])
     monkeypatch.setattr(ma.bd, "query_monitor_jobs", lambda: [])
@@ -153,6 +154,6 @@ def test_no_receivers_silent(monkeypatch):
 
 def test_evaluate_once_calls_in_context(monkeypatch):
     """evaluate_once 应把 run_with 串联起来（结构上不抛错即可）。"""
-    service, captured = _service(monkeypatch, sys_rows=[[1, "US400CND", "UP", 10, 95.0, 50.0, None]])
+    service, captured = _service(monkeypatch, sys_rows=[{"diskUsedPercent": 95.0, "memUsedPercent": 50.0}])
     fired = service.evaluate_once()
     assert len(fired) > 0
