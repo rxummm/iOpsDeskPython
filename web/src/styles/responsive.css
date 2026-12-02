@@ -1,0 +1,23 @@
+@media (min-width: 1920px) {
+  .el-table { --el-table-padding: 6px 0; }
+  .el-input__inner { width: 100%; }
+}
+
+@media (max-width: 1439px) {
+  .header-right .server-label { display: none; }
+  .app-main { padding: 12px; }
+}
+
+@media (max-width: 1200px) {
+  .app-aside { width: 64px !important; }
+  .brand span { display: none; }
+  .header-right .el-tag { display: none; }
+}
+
+@media (max-width: 768px) {
+  .app-aside { display: none; }
+  .app-header { padding: 0 8px; }
+  .header-right .el-select { width: 110px !important; }
+  .el-dialog { width: 95% !important; }
+  .el-form-item { margin-bottom: 12px; }
+}

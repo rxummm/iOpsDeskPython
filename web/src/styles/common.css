@@ -1,0 +1,150 @@
+/* ============================================================
+   全局公共样式（参考 RXAS400ADM 的 styles/common.css）
+   页面不再各自重复定义搜索栏 / 表格容器 / 卡片头部等同类样式。
+   ============================================================ */
+
+/* ---- 页面容器：占满 main 剩余空间 ---- */
+.page-container {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 撑满模式：列表页表格滚动、分页吸底时使用 */
+.page-container--fit {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ---- 工具栏 / 卡片头部（标题 + 右侧操作） ---- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-header,
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-header {
+  justify-content: space-between;
+}
+
+/* ---- 头部图标按钮（原 layout/index.vue 与 LayoutHeaderActions.vue 各写一份） ---- */
+.header-action-btn {
+  display: flex;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--app-text-regular);
+  transition: background 0.15s, color 0.15s;
+}
+.header-action-btn:hover {
+  background: var(--app-hover-bg);
+  color: var(--app-primary);
+}
+.header-action-btn:focus-visible {
+  outline: 2px solid var(--app-primary);
+  outline-offset: 2px;
+}
+.header-action-btn:active {
+  transform: scale(0.94);
+}
+
+/* ---- 统一查询栏 ---- */
+.search-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+  background: var(--app-card-bg);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-md);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.search-bar:focus-within {
+  border-color: var(--app-primary);
+  box-shadow: 0 0 0 2px var(--app-primary-soft);
+}
+.search-bar .el-input,
+.search-bar .el-select {
+  width: 200px;
+}
+.search-bar .el-button {
+  margin-left: 0;
+}
+
+/* ---- 表格容器 ---- */
+.table-wrapper {
+  width: 100%;
+  min-width: 0;
+}
+.table-wrapper .el-table__body-wrapper {
+  min-height: var(--app-table-body-min-height, 96px);
+}
+.page-container--fit .table-wrapper {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- 统计条 ---- */
+.stats-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.stat-item {
+  background: var(--app-tag-bg);
+  border-radius: var(--app-radius-sm);
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.stat-amount {
+  color: var(--app-danger);
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+/* ---- 文本 / 间距工具类 ---- */
+.flex-1 {
+  flex: 1;
+}
+.count {
+  margin-left: 8px;
+  color: var(--app-text-muted);
+  font-size: 13px;
+}
+.text-muted {
+  color: var(--app-text-muted);
+}
+.mt16 {
+  margin-top: 16px;
+}
+.mb16 {
+  margin-bottom: 16px;
+}
+
+/* ---- 富文本备注预览 ---- */
+.remark-preview {
+  max-height: 80px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.remark-preview img {
+  max-width: 100%;
+}
