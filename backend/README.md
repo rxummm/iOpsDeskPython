@@ -44,6 +44,7 @@ uv run backend
 | `COOKIE_SECURE` | 本地 HTTP 调试必须 `false`，生产 HTTPS 必须 `true` |
 | `CORS_ALLOWED_ORIGINS` | 生产必须显式列出精确 Origin；本地调试可用 `:[*]` 通配端口 |
 | `GRANT_EXPIRE_CLEANUP_SECONDS` | 权限过期后台清理周期（秒，0 关闭，默认 3600） |
+| `MONITOR_ALERT_*` | 监控超阈值告警：评估周期 / 接收人 / 冷却时长 / 四类阈值 |
 
 ## 测试
 
@@ -62,4 +63,6 @@ uv run pytest
 | `app/repo` | 数据访问层（业务库按 server 路由） |
 | `db/engines.py` | 1 控制库 + N 业务库引擎工厂 |
 | `services/access_evaluator.py` | 权限求值内核：EVERYONE/GROUP 叠加、个人精确行、PUBLIC 区、祖先传导 |
-| `services/notifications.py` | 站内信加 SSE 推送 |
+| `services/monitor_alerts.py` | 跨 LPAR 监控采样评估与超阈值告警（SSE 即时推送通知） |
+| `core/notify_bus.py` | 通知事件总线：SSE 连接与通知写入点之间的进程内 pub/sub |
+| `core/cache.py` | TTL 缓存与近似滑动窗口计数（登录限流） |

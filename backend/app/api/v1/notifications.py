@@ -85,25 +85,39 @@ async def notification_stream(request: Request):
     """SSE 未读通知流（对齐前端 EventSource 契约）。
 
     事件：connected（建立连接确认）/ unread（携带 {"unread": N}）。
+    事件驱动：通知写入（insert_notification）后经通知总线立即唤醒本连接；
+    空闲时按心跳间隔补充推送，避免空连接被代理/网关切断。
     BaseHTTPMiddleware 的认证逻辑不会拦截 StreamingResponse，未登录请求
     在 require_login 处直接 401，EventSource 收到错误后前端回落轮询。
     """
     user = require_login(request)
+    from app.core.notify_bus import get_notification_bus
+    from app.db.server_context import get_server
+    from app.core.config import get_settings
+
+    server = get_server() or get_settings().as400_default_server.upper()
+    loop, queue = get_notification_bus().subscribe(user.username, server)
 
     async def event_generator():
         await asyncio.sleep(0)
         yield "event: connected\ndata: {}\n\n"
-        counter = 0
-        while True:
-            try:
-                unread = repo.count_notifications(user.username, unread_only=True)
-                yield "event: unread\ndata: %s\n\n" % json.dumps({"unread": unread}, ensure_ascii=False)
-                counter += 1
-            except Exception:
-                # 推送型通道，查询失败时静默跳过本次心跳
-                counter += 1
-            # 心跳间隔与下一条 unread 推送合并，避免空连接被代理切断
-            await asyncio.sleep(15)
+        try:
+            while True:
+                try:
+                    # 优先取总线唤醒事件；事件驱动的即时推送（默认 0.5s）
+                    await asyncio.wait_for(queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    unread = _count_unread_safe(user.username)
+                    yield "event: unread\ndata: %s\n\n" % json.dumps(
+                        {"unread": unread}, ensure_ascii=False)
+                    await asyncio.sleep(15)
+                    continue
+                # 有入库事件：主动查最新未读数并立即推送
+                unread = _count_unread_safe(user.username)
+                yield "event: unread\ndata: %s\n\n" % json.dumps(
+                    {"unread": unread}, ensure_ascii=False)
+        finally:
+            get_notification_bus().unsubscribe(user.username, server, loop, queue)
 
     return StreamingResponse(
         event_generator(),
@@ -115,3 +129,10 @@ async def notification_stream(request: Request):
         },
     )
 
+
+def _count_unread_safe(username: str) -> int:
+    """未读数查询失败返回 0，避免告一段落时 SSE 断开。"""
+    try:
+        return repo.count_notifications(username, unread_only=True)
+    except Exception:
+        return 0

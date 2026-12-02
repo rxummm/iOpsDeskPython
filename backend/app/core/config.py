@@ -72,6 +72,19 @@ class Settings(BaseSettings):
     # 权限过期清理周期（秒）；0 表示不启用后台清理
     grant_expire_cleanup_seconds: int = 3600
 
+    # 监控告警：评估周期（秒），0 表示不启用后台告警
+    monitor_alert_check_seconds: int = 60
+    # 超阈值告警接收人（逗号分隔 username；通知写入这些账号的业务库）
+    monitor_alert_receivers: str = ""
+    # 同指标冷却时长（秒）：冷却期内同一 (server, 指标) 不重复告警
+    monitor_alert_cooldown_seconds: int = 1800
+    # 阈值
+    monitor_cpu_threshold: int = 90
+    monitor_mem_threshold: int = 90
+    monitor_disk_threshold: int = 90
+    monitor_queue_threshold: int = 5000
+    monitor_job_duration_minutes: int = 120
+
     @model_validator(mode="after")
     def validate_jwt_keys(self):
         """JWT 启动校验：密钥池禁止为空、活动 kid 必须在池中，避免启动后全部 500。"""

@@ -596,4 +596,9 @@ def insert_notification(username: str, title: str, content: Optional[str],
     }
     with current_business_conn() as conn:
         result = conn.execute(text(sql), params)
-    return int(result.lastrowid or 0)
+        notification_id = int(result.lastrowid or 0)
+    # 落库成功后唤醒该用户在线 SSE 连接（通知总线；失败不影响结果）
+    from app.core.notify_bus import notify_created
+
+    notify_created(username)
+    return notification_id

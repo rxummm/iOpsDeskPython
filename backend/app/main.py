@@ -66,6 +66,7 @@ def on_startup():
     except Exception as exc:  # pragma: no cover
         logging.getLogger(__name__).warning("错误码文案热加载失败，使用默认文案: %s", exc)
     _start_grant_expire_cleanup()
+    _start_monitor_alert()
 
 
 def _now_utc() -> datetime:
@@ -102,3 +103,23 @@ def _start_grant_expire_cleanup():
     thread = threading.Thread(target=loop, name="grant-expire-cleanup", daemon=True)
     thread.start()
     logging.getLogger(__name__).info("权限过期后台清理已启动，周期=%ds", interval)
+
+
+def _start_monitor_alert():
+    """后台线程定期评估监控采样并发送超阈值告警。
+
+    周期由 MONITOR_ALERT_CHECK_SECONDS 控制；0 表示不启用。
+    """
+    interval = settings.monitor_alert_check_seconds
+    if not interval or interval <= 0:
+        logging.getLogger(__name__).info("监控告警评估未启用（MONITOR_ALERT_CHECK_SECONDS=0）")
+        return
+
+    def loop():
+        from app.services.monitor_alerts import run_alert_loop_forever
+
+        run_alert_loop_forever()
+
+    thread = threading.Thread(target=loop, name="monitor-alert", daemon=True)
+    thread.start()
+    logging.getLogger(__name__).info("监控告警后台评估已启动，周期=%ds", interval)
