@@ -486,3 +486,31 @@ def delete_approver(approver_id: int) -> bool:
     with current_business_conn() as conn:
         result = conn.execute(text(sql), {"id": approver_id})
     return (result.rowcount or 0) > 0
+
+
+# ---------------------------------------------------------------- grant 过期清理
+
+def revoke_expired_grants(now: Optional[datetime] = None) -> int:
+    """把所有 LPAR 业务库中已过期的 ACTIVE 授权置为 REVOKED。
+
+    expire_at 已在求值/查询侧做无效化，这里补充后台回收：
+    避免授权表持续膨胀，也让管理端列表不再展示已过期授权。
+    返回处理的授权行数；无超时批次时返回 0。
+    """
+    from app.db.as400_servers import get_as400_servers
+    from app.db.engines import get_business_engine
+
+    now = now or _now()
+    sql = (
+        "UPDATE access_grant SET STATUS = 'REVOKED', UPDATE_TIME = :now "
+        "WHERE STATUS = 'ACTIVE' AND EXPIRE_AT IS NOT NULL AND EXPIRE_AT <= :now"
+    )
+    total = 0
+    for server in get_as400_servers().servers():
+        database = get_as400_servers().database_of(server)
+        engine = get_business_engine(database)
+        with engine.connect() as conn:
+            result = conn.execute(text(sql), {"now": now})
+            conn.commit()
+            total += result.rowcount or 0
+    return total

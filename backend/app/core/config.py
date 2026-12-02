@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,9 +52,8 @@ class Settings(BaseSettings):
     # Cookie：HTTPS 环境自动 Secure；本地 HTTP 调试需显式设置 COOKIE_SECURE=false
     cookie_secure: bool = True
 
-    # CORS
+    # CORS：允许的可信来源；`:[*]` 表示任意端口（本地 Vite 调试用），后端会展开
     cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:[*],http://127.0.0.1:[*]"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # 登录 IP 限流
     login_rate_limit_client_ip_source: str = "remote-addr"
@@ -68,6 +68,38 @@ class Settings(BaseSettings):
 
     # 错误码文案热加载刷新周期（毫秒）
     error_code_refresh_ms: int = 60000
+
+    # 权限过期清理周期（秒）；0 表示不启用后台清理
+    grant_expire_cleanup_seconds: int = 3600
+
+    @model_validator(mode="after")
+    def validate_jwt_keys(self):
+        """JWT 启动校验：密钥池禁止为空、活动 kid 必须在池中，避免启动后全部 500。"""
+        kids = [part.split("=", 1)[0].strip() for part in (self.jwt_keys or "").split(",") if "=" in part]
+        if not kids:
+            raise ValueError("JWT_KEYS 为空：必须配置至少一个 'kid=密钥' 项")
+        if self.jwt_active_kid not in kids:
+            raise ValueError(
+                f"JWT_ACTIVE_KID={self.jwt_active_kid!r} 不在 JWT_KEYS 中，可用: {kids}"
+            )
+        return self
+
+    def cors_origin_list(self) -> list[str]:
+        """将 CORS 配置拆分为精确 Origin 列表，`:[*]` 展开为常见本地调试端口。
+
+        allow_credentials=True 时 Starlette 禁止裸 `*`，因此把通配端口显式展开。
+        """
+        expanded: list[str] = []
+        for raw in (self.cors_allowed_origins or "").split(","):
+            origin = raw.strip()
+            if not origin:
+                continue
+            if origin.endswith(":[*]"):
+                base = origin[:-len(":[*]")]
+                expanded.extend(f"{base}:{port}" for port in (5173, 5174, 3000, 8080))
+            else:
+                expanded.append(origin)
+        return expanded
 
 
 @lru_cache

@@ -1,7 +1,7 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "iOpsDesk Python Backend —— AS400 运维平台（FastAPI + SQLAlchemy 双数据源）"
 readme = "README.md"
 authors = [
     { name = "rxummm", email = "rxummm@gmail.com" }
@@ -16,11 +16,22 @@ dependencies = [
     "pymysql>=1.1.1",
     "pyjwt>=2.10.1",
     "cachetools>=5.5.0",
+    "openpyxl>=3.1",
 ]
 
 [project.scripts]
 backend = "backend:main"
 
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

@@ -1,0 +1,65 @@
+# iOpsDesk Python Backend
+
+AS400 运维平台的后端服务（FastAPI + SQLAlchemy 双数据源）。
+
+- 控制库：固定单例（登录限流、令牌版本、错误码）
+- 业务库：4 台 LPAR 按 `server` 上下文路由（菜单、组、权限、订单等）
+
+## 环境要求
+
+- Python >= 3.11
+- [uv](https://github.com/astral-sh/uv)（依赖管理）
+- MySQL 8.x（当前阶段 `FAKE_MODE=true` 用 MySQL 模拟 4 台 AS400 业务库）
+
+## 快速启动
+
+```bash
+# 1. 安装依赖（含 dev 组）
+uv sync
+
+# 2. 准备环境配置
+cp .env.example .env
+#    编辑 .env：填入 MYSQL_* 与 JWT_KEYS（生产必须替换密钥）
+
+# 3. 初始化数据库：先建好 4 个业务库与 1 个控制库，
+#    再按仓库 docs/ 下的建表脚本初始化表结构
+
+# 4. 启动服务
+uv run backend
+# 或：uv run uvicorn app.main:app --host 0.0.0.0 --port 8880
+```
+
+健康检查：`GET http://127.0.0.1:8880/actuator/health`
+
+## 环境变量说明
+
+核心配置见 [.env.example](./.env.example)，请勿把真实 `.env` 提交到仓库。关键项：
+
+| 变量 | 含义 |
+| --- | --- |
+| `FAKE_MODE` | `true` 用 MySQL 伪造 4 台 AS400；`false` 预留真实 AS400 |
+| `MYSQL_*` / `MYSQL_CONTROL_DATABASE` | 控制库连接 |
+| `AS400_SERVER_DATABASES` | 逻辑 server 名到业务库名的映射 |
+| `JWT_KEYS` / `JWT_ACTIVE_KID` | 多密钥轮换池；活动 kid 启动时校验 |
+| `COOKIE_SECURE` | 本地 HTTP 调试必须 `false`，生产 HTTPS 必须 `true` |
+| `CORS_ALLOWED_ORIGINS` | 生产必须显式列出精确 Origin；本地调试可用 `:[*]` 通配端口 |
+| `GRANT_EXPIRE_CLEANUP_SECONDS` | 权限过期后台清理周期（秒，0 关闭，默认 3600） |
+
+## 测试
+
+```bash
+uv run pytest
+```
+
+覆盖：缓存滑动窗口语义、HTML 白名单清洗、配置契约（JWT 校验 / CORS 通配展开）、授权参数归一化。
+
+## 主要模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `app/api/v1` | REST 路由：auth / menus / access / admin / orders / inventory / monitor / notifications |
+| `app/middleware` | 认证中间件与 TraceId 追踪 |
+| `app/repo` | 数据访问层（业务库按 server 路由） |
+| `db/engines.py` | 1 控制库 + N 业务库引擎工厂 |
+| `services/access_evaluator.py` | 权限求值内核：EVERYONE/GROUP 叠加、个人精确行、PUBLIC 区、祖先传导 |
+| `services/notifications.py` | 站内信加 SSE 推送 |

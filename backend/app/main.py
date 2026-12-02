@@ -1,4 +1,7 @@
 import logging
+import threading
+import time
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,7 +36,7 @@ app = FastAPI(title=settings.app_name, debug=settings.debug)
 app.add_middleware(TraceMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in settings.cors_origins.replace(" ", "").split(",")] or "*",
+    allow_origins=settings.cors_origin_list() or ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -62,3 +65,40 @@ def on_startup():
         get_error_code_registry().reload()
     except Exception as exc:  # pragma: no cover
         logging.getLogger(__name__).warning("错误码文案热加载失败，使用默认文案: %s", exc)
+    _start_grant_expire_cleanup()
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _start_grant_expire_cleanup():
+    """后台线程定期把已过期授权置为 REVOKED（纯本地轮询，无外部依赖）。
+
+    不依赖 APScheduler：用 daemon 线程 + sleep 即可满足低频清理场景，
+    线程退出不阻塞进程关闭。清理周期由 GRANT_EXPIRE_CLEANUP_SECONDS 控制。
+    """
+    interval = settings.grant_expire_cleanup_seconds
+    if not interval or interval <= 0:
+        logging.getLogger(__name__).info("权限过期清理未启用（GRANT_EXPIRE_CLEANUP_SECONDS=0）")
+        return
+
+    def loop():
+        logger = logging.getLogger(__name__)
+        while True:
+            time.sleep(interval)
+            try:
+                from app.repo.access_data import revoke_expired_grants
+
+                affected = revoke_expired_grants(_now_utc())
+                if affected:
+                    from app.services.access_evaluator import get_access_evaluator
+
+                    get_access_evaluator().evict_all()
+                    logger.info("权限过期清理：%d 条授权已置为 REVOKED", affected)
+            except Exception as exc:  # pragma: no cover
+                logger.warning("权限过期清理失败，下轮重试: %s", exc)
+
+    thread = threading.Thread(target=loop, name="grant-expire-cleanup", daemon=True)
+    thread.start()
+    logging.getLogger(__name__).info("权限过期后台清理已启动，周期=%ds", interval)
