@@ -594,9 +594,49 @@ def mark_all_notifications_read(username: str) -> int:
     return result.rowcount or 0
 
 
+def user_enabled(username: str) -> bool:
+    """当前 LPAR 业务库中该账号是否存在且启用（与登录校验同源）。
+
+    告警投递前用它判断「接收人是否在这台 LPAR 有账号」，避免写进没人能看到的库。
+    """
+    name = (username or "").strip().upper()
+    if not name:
+        return False
+    if _fake_mode():
+        sql = "SELECT COUNT(*) FROM FAKE_USER WHERE UPPER(USERNAME) = :username AND ENABLED = 1"
+    else:
+        sql = ("SELECT COUNT(*) FROM QSYS2.USER_INFO "
+               "WHERE UPPER(AUTHORIZATION_NAME) = :username AND STATUS = '*ENABLED'")
+    with current_business_conn() as conn:
+        return int(conn.execute(text(sql), {"username": name}).scalar() or 0) > 0
+
+
+def enabled_usernames() -> list[str]:
+    """当前 LPAR 业务库的全部启用账号（告警兜底接收人用）。"""
+    if _fake_mode():
+        sql = "SELECT USERNAME FROM FAKE_USER WHERE ENABLED = 1 ORDER BY USERNAME"
+    else:
+        sql = ("SELECT AUTHORIZATION_NAME FROM QSYS2.USER_INFO "
+               "WHERE STATUS = '*ENABLED' ORDER BY AUTHORIZATION_NAME")
+    with current_business_conn() as conn:
+        rows = conn.execute(text(sql)).fetchall()
+    return [str(r[0]).strip().upper() for r in rows if r[0] and str(r[0]).strip()]
+
+
+def _fake_mode() -> bool:
+    from app.core.config import get_settings
+
+    return bool(get_settings().fake_mode)
+
+
 def insert_notification(username: str, title: str, content: Optional[str],
-                        notif_type: str, link: Optional[str] = None) -> int:
-    """业务库插入一条通知（对齐 NotificationMapper.insert）。"""
+                        notif_type: str, link: Optional[str] = None,
+                        server: Optional[str] = None) -> int:
+    """业务库插入一条通知（对齐 NotificationMapper.insert）。
+
+    server 只影响 SSE 唤醒的订阅键：跨 LPAR 投递时必须传目标 LPAR，
+    否则会去唤醒当前上下文那台库的订阅，目标 LPAR 的在线用户收不到即时提醒。
+    """
     sql = (
         "INSERT INTO notification (USERNAME, TITLE, CONTENT, TYPE, READ_FLAG, CREATE_TIME, LINK) "
         "VALUES (:username, :title, :content, :type, 0, :now, :link)"
@@ -615,5 +655,5 @@ def insert_notification(username: str, title: str, content: Optional[str],
     # 落库成功后唤醒该用户在线 SSE 连接（通知总线；失败不影响结果）
     from app.core.notify_bus import notify_created
 
-    notify_created(username)
+    notify_created(username, server)
     return notification_id

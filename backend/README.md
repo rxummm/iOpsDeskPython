@@ -47,7 +47,7 @@ uv run backend
 | `CORS_ALLOWED_METHODS` / `CORS_ALLOWED_HEADERS` | CORS 允许的请求方法与头；默认 `*`，生产可显式收紧 |
 | `ACCESS_DECISION_COOLDOWN_DAYS` | 权限申请被决断后的冷却天数（0 关闭，默认 7） |
 | `GRANT_EXPIRE_CLEANUP_SECONDS` | 权限过期后台清理周期（秒，0 关闭，默认 3600） |
-| `MONITOR_ALERT_*` | 监控超阈值告警：评估周期 / 接收人 / 冷却时长 / 四类阈值 |
+| `MONITOR_ALERT_*` | 监控超阈值告警：评估周期 / 接收人 / 冷却时长 / 四类阈值；告警写进接收人所在的每台 LPAR，接收人留空则兜底投给各 LPAR 管理员 |
 | `DISPLAY_TIMEZONE` | 展示时区（默认 `Asia/Shanghai`）：库内统一存 UTC，API 输出与审计/授权时间入参按此转换；置 `UTC` 可关闭 |
 | `REVOKED_TOKEN_CLEANUP_SECONDS` | 过期 refreshToken 吊销记录清理周期（秒，0 关闭，默认 86400） |
 | `ORDER_IMPORT_MAX_*` / `ORDER_EXPORT_MAX_ROWS` | 订单导入文件大小、导入行数、导出行数上限 |

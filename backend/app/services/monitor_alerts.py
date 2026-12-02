@@ -3,7 +3,12 @@
 设计：
 - 每轮遍历 4 台 LPAR 业务库，取各类型最新采样行（SQL 按时间倒序 LIMIT 1）；
 - 按阈值规则评估，超阈值且冷却已过的 (server, 指标) 生成一条通知；
-- 通知调用 insert_notification 落业务库，SSE 总线会即时唤醒在线用户；
+- 通知表按 LPAR 分库（query_notifications 只查当前 server 上下文），所以告警
+  投递到「接收人账号存在的每台 LPAR」，而不是只写触发告警的那台库——否则接收人
+  换一台 LPAR 登录就永远看不到这条告警；
+- 未配置接收人（MONITOR_ALERT_RECEIVERS 为空）时兜底投给各 LPAR 的管理员账号，
+  不再只打一条 warning 就当作已处理；确实无人可投时打 error 且不占用冷却位，
+  下轮继续尝试，避免告警被静默吞掉；
 - 冷却状态与恢复检测都在进程内，重启后重新进入冷却计时（可接受）。
 """
 
@@ -18,54 +23,146 @@ from app.repo import business_data as bd
 
 logger = logging.getLogger(__name__)
 
+# 同一类提示的最小间隔（秒）：评估周期默认 60s，避免每轮重复刷同一条日志
+_LOG_INTERVAL = 300
+
 
 class MonitorAlertService:
-    """告警状态机：记录各 (server, 指标) 上次触发时间，做冷却去重。"""
+    """告警状态机：记录各 (server, 指标) 上次成功投递时间，做冷却去重。"""
+
+    # 兜底管理员名单的缓存时长（秒），避免每轮都全量查账号与授权
+    _FALLBACK_TTL = 300
 
     def __init__(self, settings) -> None:
         self._settings = settings
         self._lock = threading.Lock()
-        # key: (server, metric_key) -> 上次告警时间戳（epoch 秒）
+        # key: (server, metric_key) -> 上次告警成功投递时间戳（epoch 秒）
         self._last_alert_at: dict[tuple[str, str], float] = {}
+        # server -> (取数时间, 管理员名单)
+        self._fallback_cache: dict[str, tuple[float, list[str]]] = {}
+        # 日志去重：key -> 上次打印时间
+        self._log_at: dict[str, float] = {}
 
-    def _should_alert(self, server: str, metric: str) -> bool:
-        key = (server.upper(), metric)
-        cooldown = self._settings.monitor_alert_cooldown_seconds
+    def _log_throttled(self, key: str, level: int, msg: str, *args) -> None:
+        """同类提示按 _LOG_INTERVAL 去重，避免评估周期短时刷屏。"""
         now = time.time()
         with self._lock:
+            last = self._log_at.get(key)
+            if last is not None and (now - last) < _LOG_INTERVAL:
+                return
+            self._log_at[key] = now
+        logger.log(level, msg, *args)
+
+    # ------------------------------------------------------------- 冷却
+
+    def _in_cooldown(self, server: str, metric: str) -> bool:
+        key = (server.upper(), metric)
+        cooldown = self._settings.monitor_alert_cooldown_seconds
+        with self._lock:
             last = self._last_alert_at.get(key)
-            if last is not None and (now - last) < cooldown:
-                return False
-            self._last_alert_at[key] = now
-            return True
+        return last is not None and (time.time() - last) < cooldown
 
-    def _notify(self, server: str, title: str, content: str) -> None:
-        """向配置的接收人落库告警通知。
+    def _mark_delivered(self, server: str, metric: str) -> None:
+        """只在真正投递成功后才开始冷却计时。"""
+        with self._lock:
+            self._last_alert_at[(server.upper(), metric)] = time.time()
 
-        通知与采样同源：写进触发告警的 LPAR 业务库。
-        接收人登录并保持该 server 上下文时即可在通知中心看到。
+    # ------------------------------------------------------------- 接收人
+
+    def _receivers(self) -> list[str]:
+        raw = self._settings.monitor_alert_receivers or ""
+        names: list[str] = []
+        for part in raw.split(","):
+            name = part.strip().upper()
+            if name and name not in names:  # 配置里重复写同一账号时别落两条一样的
+                names.append(name)
+        return names
+
+    def _admin_receivers(self, server: str) -> list[str]:
+        """未配置接收人时的兜底：当前 LPAR 上拥有管理员授权的启用账号。
+
+        必须在 run_with(server, ...) 内调用（账号与授权都按 LPAR 分库）。
+        空结果不缓存：刚配好管理员账号时下一轮就能收到告警。
         """
-        receivers = [u.strip() for u in (self._settings.monitor_alert_receivers or "").split(",") if u.strip()]
-        if not receivers:
-            logger.warning("[monitor-alert] %s 触发但未配置告警接收人: %s", server, title)
-            return
+        now = time.time()
+        cached = self._fallback_cache.get(server)
+        if cached is not None and (now - cached[0]) < self._FALLBACK_TTL:
+            return cached[1]
+        from app.services.access_evaluator import get_access_evaluator
 
-        def _push() -> None:
-            for receiver in receivers:
-                try:
-                    bd.insert_notification(receiver, title, content, "ALERT",
-                                           link="/monitor/system")
-                except Exception as exc:  # pragma: no cover
-                    logger.warning("[monitor-alert] 通知写入失败 user=%s server=%s: %s",
-                                   receiver, server, exc)
+        evaluator = get_access_evaluator()
+        try:
+            admins = [u for u in bd.enabled_usernames() if evaluator.is_admin(u)]
+        except Exception as exc:  # 单台库不可用不阻断其它 LPAR 的投递
+            self._log_throttled("fallback:" + server, logging.WARNING,
+                                "[monitor-alert] server=%s 查询兜底管理员失败: %s", server, exc)
+            return []
+        if admins:
+            self._fallback_cache[server] = (now, admins)
+        return admins
 
-        run_with(server, _push)
+    # ------------------------------------------------------------- 投递
+
+    def _deliver(self, server: str, title: str, content: str) -> list[tuple[str, str]]:
+        """把告警写到每台「接收人存在」的 LPAR，返回已投递的 (server, username)。
+
+        接收人账号可能只存在于某几台 LPAR 的业务库（登录校验按 LPAR 分库），
+        这里逐台核对账号是否存在再落通知，避免出现永远无人可见的孤儿通知。
+        """
+        from app.db.as400_servers import get_as400_servers
+
+        configured = self._receivers()
+        delivered: list[tuple[str, str]] = []
+        found: set[str] = set()
+
+        for target in get_as400_servers().servers():
+            def _push() -> None:
+                names = configured or self._admin_receivers(target)
+                for name in names:
+                    try:
+                        if not bd.user_enabled(name):
+                            continue
+                    except Exception as exc:
+                        self._log_throttled(f"exists:{target}:{name}", logging.WARNING,
+                                            "[monitor-alert] server=%s 校验账号 %s 失败: %s",
+                                            target, name, exc)
+                        continue
+                    found.add(name.upper())
+                    try:
+                        bd.insert_notification(name, title, content, "ALERT",
+                                               link="/monitor/system", server=target)
+                        delivered.append((target, name.upper()))
+                    except Exception as exc:
+                        self._log_throttled(f"insert:{target}:{name}", logging.WARNING,
+                                            "[monitor-alert] 通知写入失败 user=%s server=%s: %s",
+                                            name, target, exc)
+
+            try:
+                run_with(target, _push)
+            except Exception as exc:  # pragma: no cover - 上下文/连接层异常
+                self._log_throttled("server:" + target, logging.WARNING,
+                                    "[monitor-alert] server=%s 告警投递失败: %s", target, exc)
+
+        if not delivered:
+            if configured:
+                missing = [r for r in configured if r not in found]
+                if missing:
+                    self._log_throttled("missing:" + ",".join(missing), logging.ERROR,
+                                        "[monitor-alert] 接收人账号在所有 LPAR 都不存在或未启用: "
+                                        "%s（告警未投递: %s）", ",".join(missing), title)
+            self._log_throttled("nodest:" + server.upper(), logging.ERROR,
+                                "[monitor-alert] %s 的告警未投递（无可用接收人，或写入失败见上方日志），"
+                                "保留冷却位下轮重试: %s", server, title)
+        return delivered
 
     def _bump(self, server: str, metric: str, title: str, detail: str) -> bool:
-        """冷却通过则发通知并返回 True；冷却期内静默返回 False。"""
-        if not self._should_alert(server, metric):
+        """冷却通过且至少投递成功一处返回 True；冷却中或无人可投返回 False。"""
+        if self._in_cooldown(server, metric):
             return False
-        self._notify(server, title, detail)
+        if not self._deliver(server, title, detail):
+            # 不占用冷却位：接收人配置好之后下一轮仍会告警，避免告警被静默吞掉
+            return False
+        self._mark_delivered(server, metric)
         return True
 
     def evaluate_once(self) -> list[str]:

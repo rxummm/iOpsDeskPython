@@ -95,7 +95,8 @@ class Settings(BaseSettings):
 
     # 监控告警：评估周期（秒），0 表示不启用后台告警
     monitor_alert_check_seconds: int = 60
-    # 超阈值告警接收人（逗号分隔 username；通知写入这些账号的业务库）
+    # 超阈值告警接收人（逗号分隔 username；告警写入这些账号所在的每台 LPAR）
+    # 留空时兜底投给各 LPAR 的管理员账号
     monitor_alert_receivers: str = ""
     # 同指标冷却时长（秒）：冷却期内同一 (server, 指标) 不重复告警
     monitor_alert_cooldown_seconds: int = 1800
