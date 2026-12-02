@@ -41,7 +41,7 @@ function scalarOf(value) {
  *   syncQuery: true, // 把 page/size/筛选写进 URL，刷新/分享/返回不丢状态
  * })
  */
-export function useTablePage({ fetchApi, defaultSize = 1000, defaultParams = () => ({}), syncQuery = false }) {
+export function useTablePage({ fetchApi, defaultSize = 20, defaultParams = () => ({}), syncQuery = false }) {
   const route = syncQuery ? useRoute() : null
   const router = syncQuery ? useRouter() : null
 

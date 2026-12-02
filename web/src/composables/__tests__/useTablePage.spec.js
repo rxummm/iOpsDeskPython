@@ -21,7 +21,7 @@ describe('useTablePage', () => {
 
     expect(result.rows.value).toEqual([{ id: 1 }])
     expect(result.total.value).toBe(1)
-    expect(fetchApi).toHaveBeenCalledWith({ page: 1, size: 1000 })
+    expect(fetchApi).toHaveBeenCalledWith({ page: 1, size: 20 })
     expect(result.hasFilters.value).toBe(false)
   })
 
@@ -34,7 +34,7 @@ describe('useTablePage', () => {
     await result.search()
 
     expect(result.page.value).toBe(1)
-    expect(fetchApi).toHaveBeenLastCalledWith({ page: 1, size: 1000, status: 'PAID' })
+    expect(fetchApi).toHaveBeenLastCalledWith({ page: 1, size: 20, status: 'PAID' })
     expect(result.hasFilters.value).toBe(true)
   })
 

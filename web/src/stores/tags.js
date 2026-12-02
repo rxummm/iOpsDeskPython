@@ -3,6 +3,8 @@ import { STORAGE_KEYS } from '../constants/storageKeys'
 import { readJson, writeJson } from '../utils/storage'
 
 const AFFIX_VIEWS = [{ path: '/', title: '首页', localeKey: 'menu.HOME', icon: 'Home', affix: true }]
+// 访问标签只需保留最近若干个：localStorage 无界增长会让首屏解析变慢（L11）
+const MAX_STORED_VIEWS = 12
 
 function loadVisited() {
   const saved = readJson(STORAGE_KEYS.visitedViews, [])
@@ -50,6 +52,15 @@ export const useTagsStore = defineStore('tags', {
         this.visitedViews.splice(lastAffix + 1, 0, next)
       } else {
         this.visitedViews.push(next)
+      }
+      if (this.visitedViews.length > MAX_STORED_VIEWS) {
+        // 保留全部 affix 标签 + 最近的普通标签
+        const affix = this.visitedViews.filter((v) => v.affix)
+        const normal = this.visitedViews.filter((v) => !v.affix)
+        this.visitedViews = [
+          ...affix,
+          ...normal.slice(Math.max(0, normal.length - (MAX_STORED_VIEWS - affix.length))),
+        ]
       }
       persist(this.visitedViews)
       this.syncCache()
