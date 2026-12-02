@@ -15,11 +15,13 @@
 import logging
 import threading
 import time
+import uuid
 from typing import Callable
 
 from app.core.config import get_settings
 from app.db.server_context import run_with
 from app.repo import business_data as bd
+from app.services.notification_sync import alert_link
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +116,8 @@ class MonitorAlertService:
         configured = self._receivers()
         delivered: list[tuple[str, str]] = []
         found: set[str] = set()
+        # 各 LPAR 的副本共用一个带 alert key 的 link，已读状态才能跨库同步
+        link = alert_link("/monitor/system", f"{server.upper()}-{uuid.uuid4().hex[:12]}")
 
         for target in get_as400_servers().servers():
             def _push() -> None:
@@ -130,7 +134,7 @@ class MonitorAlertService:
                     found.add(name.upper())
                     try:
                         bd.insert_notification(name, title, content, "ALERT",
-                                               link="/monitor/system", server=target)
+                                               link=link, server=target)
                         delivered.append((target, name.upper()))
                     except Exception as exc:
                         self._log_throttled(f"insert:{target}:{name}", logging.WARNING,

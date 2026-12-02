@@ -17,6 +17,7 @@ from app.core.pagination import paginate
 from app.core.serde import fmt_datetime
 from app.repo import business_data as repo
 from app.services.guard import require_login
+from app.services.notification_sync import sync_alert_read
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
 
@@ -62,16 +63,22 @@ def unread_count(request: Request):
 @router.post("/{notification_id}/read")
 def mark_read(notification_id: int, request: Request):
     user = require_login(request)
+    row = repo.find_notification(notification_id, user.username)
     ok = repo.mark_notification_read(notification_id, user.username)
     if not ok:
         raise BusinessException(ErrorCode.RECORD_NOT_FOUND)
+    # 监控告警在接收人所在的每台 LPAR 各有一份副本：当前库读完，其它库的同一条也要标已读
+    sync_alert_read(user.username, [row.link] if row is not None else [])
     return {"code": 0, "message": "success", "data": True}
 
 
 @router.post("/read-all")
 def read_all(request: Request):
     user = require_login(request)
+    # 先取未读的 LINK，才能把告警在各 LPAR 的副本一并标已读
+    unread = repo.query_unread_notification_links(user.username)
     count = repo.mark_all_notifications_read(user.username)
+    sync_alert_read(user.username, [link for _, link in unread])
     return {"code": 0, "message": "success", "data": count}
 
 @router.get("/stream")

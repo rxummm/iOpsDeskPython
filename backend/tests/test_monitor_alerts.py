@@ -207,6 +207,22 @@ def test_alert_fans_out_to_every_lpar_with_account(monkeypatch):
     assert {n["username"] for n in world.notifications} == {"ADMIN"}
 
 
+def test_alert_copies_share_one_alert_link(monkeypatch):
+    """同一条告警在各 LPAR 的副本必须共用带 alert key 的 link，否则已读无法跨库同步。"""
+    from app.services.notification_sync import alert_key_of
+
+    world = _World(users={"US400CND": ["ADMIN"], "US400CNA": ["ADMIN"]})
+    service, world = _setup(monkeypatch, world)
+    _disk_alarm(world)
+    service._scan_server("US400CND")
+
+    links = {n["link"] for n in world.notifications}
+    assert len(links) == 1
+    link = links.pop()
+    assert link.startswith("/monitor/system?alert=")
+    assert alert_key_of(link)
+
+
 def test_insert_failure_on_one_lpar_does_not_block_other(monkeypatch):
     world = _World(users={"US400CND": ["ADMIN"], "US400CNA": ["ADMIN"]},
                    fail_servers=("US400CND",))

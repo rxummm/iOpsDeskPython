@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from app.repo.business import current_business_conn
 
@@ -591,6 +591,29 @@ def mark_all_notifications_read(username: str) -> int:
     sql = "UPDATE notification SET READ_FLAG = 1 WHERE UPPER(USERNAME) = :username AND READ_FLAG = 0"
     with current_business_conn() as conn:
         result = conn.execute(text(sql), {"username": username.upper()})
+    return result.rowcount or 0
+
+
+def query_unread_notification_links(username: str) -> list[tuple[int, Optional[str]]]:
+    """当前 LPAR 未读通知的 (ID, LINK)：跨库同步告警副本已读时用。"""
+    sql = "SELECT ID, LINK FROM notification WHERE UPPER(USERNAME) = :username AND READ_FLAG = 0"
+    with current_business_conn() as conn:
+        rows = conn.execute(
+            text(sql), {"username": (username or "").upper()}
+        ).fetchall()
+    return [(int(r[0]), r[1]) for r in rows]
+
+
+def mark_notifications_read_by_ids(username: str, ids: list[int]) -> int:
+    """按 ID 批量标已读（跨库副本同步用，只动当前 LPAR 的库）。"""
+    if not ids:
+        return 0
+    sql = text(
+        "UPDATE notification SET READ_FLAG = 1 "
+        "WHERE UPPER(USERNAME) = :username AND READ_FLAG = 0 AND ID IN :ids"
+    ).bindparams(bindparam("ids", expanding=True))
+    with current_business_conn() as conn:
+        result = conn.execute(sql, {"username": (username or "").upper(), "ids": ids})
     return result.rowcount or 0
 
 
