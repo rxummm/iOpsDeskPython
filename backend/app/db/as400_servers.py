@@ -77,7 +77,14 @@ class As400Servers:
     @staticmethod
     def _norm(value: str | None) -> str:
         value = (value or "").strip().upper()
-        return value or "US400CND"
+        if value:
+            return value
+        try:
+            from app.core.config import get_settings
+
+            return (get_settings().as400_default_server or "").strip().upper()
+        except Exception:
+            return ""
 
     def get_default_server(self) -> str:
         return self.default_server

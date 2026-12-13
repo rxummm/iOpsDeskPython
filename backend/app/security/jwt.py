@@ -93,6 +93,8 @@ class JwtTokenProvider:
             "jti": str(uuid.uuid4()),
             "iat": dt.datetime.now(dt.timezone.utc),
             "exp": expire_at,
+            "iss": "iOpsDesk",
+            "aud": "iOpsDesk",
         }
         return pyjwt.encode(payload, self._keys[self.active_kid], algorithm="HS256",
                            headers={"kid": self.active_kid})
@@ -110,7 +112,9 @@ class JwtTokenProvider:
             token,
             key,
             algorithms=["HS256"],
-            options={"verify_exp": True, "require": ["exp", "iat", "sub", "typ", "jti"]},
+            issuer="iOpsDesk",
+            audience="iOpsDesk",
+            options={"verify_exp": True, "require": ["exp", "iat", "sub", "typ", "jti", "iss", "aud"]},
         )
         if claims.get("typ") != expected_type:
             raise ValueError("token 类型不匹配")
