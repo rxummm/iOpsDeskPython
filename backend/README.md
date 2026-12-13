@@ -68,10 +68,13 @@ uv run pytest
 | `app/api/v1` | REST 路由：auth / menus / access / admin / orders / inventory / monitor / notifications |
 | `app/middleware` | 认证中间件与 TraceId 追踪 |
 | `app/repo` | 数据访问层（业务库按 server 路由） |
-| `db/engines.py` | 1 控制库 + N 业务库引擎工厂 |
+| `app/db/db2.py` | pyodbc 连接池、`?` 参数编译、分页内联、自增 ID 取回 |
+| `app/db/engines.py` | 1 控制库 + N 业务库引擎工厂 |
 | `services/access_evaluator.py` | 权限求值内核：EVERYONE/GROUP 叠加、个人精确行、PUBLIC 区、祖先传导 |
 | `services/monitor_alerts.py` | 跨 LPAR 监控采样评估与超阈值告警（SSE 即时推送通知） |
 | `core/notify_bus.py` | 通知事件总线：SSE 连接与通知写入点之间的进程内 pub/sub |
 | `core/cache.py` | TTL 缓存与近似滑动窗口计数（登录限流） |
 
 使用提示：`/api/v1/admin/audit-logs/export/excel` 复用列表同款过滤条件导出一万行内审计记录（需 `SYSTEM` 权限）；本次导出动作本身会记 `EXPORT_AUDIT` 审计。
+
+功能与架构总览：`docs/项目功能与架构.md`；部署见 `docs/IBM-i部署运维手册.md`；上线验证见 `docs/IBM-i冒烟测试清单.md`。

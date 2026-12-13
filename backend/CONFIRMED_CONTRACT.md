@@ -5,7 +5,8 @@
 
 ## 1. 数据源拓扑（已确认）
 
-> 2026-12 变更：数据源已从 MySQL 迁移到 IBM i 的 Db2 for i，本文第 1 节原内容仅作历史记录。
+> 2026-12 变更：数据源已从 MySQL 迁移到 IBM i 的 Db2 for i，本节旧内容已作废。
+
 - 控制表与业务表都在每台 LPAR 的本机 Db2 库（默认 `IOPSDESK`），经 IBM i Access ODBC（pyodbc）访问。
 - 4 台 LPAR 各自一个库；建表脚本见 `docs/sql/ibmi-iopsdesk-ddl.sql`。
 - 连库用应用专用 IBM i 简名（`IBMI_DB_USER`），登录口令由目标 LPAR 校验（`QSYGETPH` 等价实现）。
