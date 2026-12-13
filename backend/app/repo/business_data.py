@@ -565,18 +565,6 @@ def query_notifications(username: str, page: int, size: int) -> list[Notificatio
     return [_to_notification(r) for r in rows]
 
 
-def find_notification(notification_id: int, username: str) -> Optional[NotificationRow]:
-    if notification_id <= 0:
-        return None
-    sql = f"SELECT {_NTF_COLS} FROM notification WHERE ID = :id AND UPPER(USERNAME) = :username"
-    with current_business_conn() as conn:
-        rows = conn.execute(
-            text(sql), {"id": notification_id, "username": username.upper()}
-        ).fetchall()
-    if not rows:
-        return None
-    return _to_notification(rows[0])
-
 
 def mark_notification_read(notification_id: int, username: str) -> bool:
     sql = "UPDATE notification SET READ_FLAG = 1 WHERE ID = :id AND UPPER(USERNAME) = :username"
