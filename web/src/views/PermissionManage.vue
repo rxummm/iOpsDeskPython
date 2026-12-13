@@ -54,7 +54,6 @@ import DataTable from '../components/DataTable.vue'
 import TimeText from '../components/TimeText.vue'
 import { listAccessGrants } from '../api/access'
 import { useColumnSettings } from '../composables/useColumnSettings'
-import { useServerReload } from '../utils/useServerReload'
 import { showError, unwrapList } from '../utils/response'
 
 const { t } = useI18n()
@@ -115,7 +114,6 @@ function resetKeyword() {
 }
 
 onMounted(load)
-useServerReload(load)
 </script>
 
 <style scoped>

@@ -1,13 +1,13 @@
 """MonitorAlertService 告警评估与投递语义测试。
 
-重点覆盖两条曾经会静默丢告警的路径：
-1. MONITOR_ALERT_RECEIVERS 未配置时只打一条 warning 就作罢 —— 现在兜底投给
-   各 LPAR 的管理员账号，且确实无人可投时不占用冷却位，下轮还会重试；
-2. 通知只写进触发告警那台 LPAR 的业务库 —— 接收人换一台 LPAR 登录就永远看不到；
-   现在按「接收人账号存在的每台 LPAR」逐库投递。
+会话与数据都按 LPAR 隔离：告警只写进触发它的那台 LPAR，不跨库复制。
+重点覆盖：
+1. MONITOR_ALERT_RECEIVERS 未配置时兜底投给该 LPAR 的管理员账号，
+   确实无人可投时不占用冷却位，下轮还会重试；
+2. 接收人只在那台 LPAR 上校验，别的 LPAR 有同名账号也不会收到；
+3. 阈值判断与 (server, 指标) 冷却去重。
 
-repo 层用 _World 模拟多台 LPAR 的账号/管理员/通知库（账号与授权都按 LPAR 分库），
-聚焦服务层逻辑：阈值判断、冷却去重、跨库投递与兜底接收人。
+repo 层用 _World 模拟多台 LPAR 的账号/管理员/通知库（账号与授权都按 LPAR 分库）。
 """
 
 import logging
@@ -187,49 +187,41 @@ def test_alert_only_written_where_receiver_exists(monkeypatch):
     assert world.notifications[0]["username"] == "ADMIN"
 
 
-def test_receiver_logged_on_other_lpar_still_gets_alert(monkeypatch):
-    """接收人账号只在另一台 LPAR：告警必须写进那台库，否则永远看不到。"""
+def test_receiver_missing_on_firing_lpar_is_not_delivered(monkeypatch):
+    """接收人只在另一台 LPAR：本机没有这个账号，不写通知，也不去别的库写副本。"""
     world = _World(users={"US400CND": ["BOB"], "US400CNA": ["ADMIN"]})
     service, world = _setup(monkeypatch, world)
     _disk_alarm(world)
-    fired = service._scan_server("US400CND")
-    assert fired == ["磁盘使用率"]
-    assert world.delivered_servers() == ["US400CNA"]
-    assert world.delivered_to("US400CNA")[0]["username"] == "ADMIN"
+    assert service._scan_server("US400CND") == []
+    assert world.notifications == []
 
 
-def test_alert_fans_out_to_every_lpar_with_account(monkeypatch):
+def test_alert_not_written_to_other_lpars(monkeypatch):
     world = _World(users={"US400CND": ["ADMIN"], "US400CNA": ["ADMIN"]})
     service, world = _setup(monkeypatch, world)
     _disk_alarm(world)
     service._scan_server("US400CND")
-    assert world.delivered_servers() == ["US400CNA", "US400CND"]
-    assert {n["username"] for n in world.notifications} == {"ADMIN"}
+    assert world.delivered_servers() == ["US400CND"]
 
 
-def test_alert_copies_share_one_alert_link(monkeypatch):
-    """同一条告警在各 LPAR 的副本必须共用带 alert key 的 link，否则已读无法跨库同步。"""
-    from app.services.notification_sync import alert_key_of
-
-    world = _World(users={"US400CND": ["ADMIN"], "US400CNA": ["ADMIN"]})
-    service, world = _setup(monkeypatch, world)
+def test_alert_link_is_plain_monitor_route(monkeypatch):
+    """单台 LPAR 内没有跨库副本，link 不需要 alert 分组键。"""
+    service, world = _setup(monkeypatch)
     _disk_alarm(world)
     service._scan_server("US400CND")
-
-    links = {n["link"] for n in world.notifications}
-    assert len(links) == 1
-    link = links.pop()
-    assert link.startswith("/monitor/system?alert=")
-    assert alert_key_of(link)
+    assert {n["link"] for n in world.notifications} == {"/monitor/system"}
 
 
-def test_insert_failure_on_one_lpar_does_not_block_other(monkeypatch):
-    world = _World(users={"US400CND": ["ADMIN"], "US400CNA": ["ADMIN"]},
-                   fail_servers=("US400CND",))
+def test_insert_failure_keeps_cooldown_free(monkeypatch):
+    """写入失败不能占用冷却位：下轮还要再试，否则告警被静默吞掉。"""
+    world = _World(users={"US400CND": ["ADMIN"]}, fail_servers=("US400CND",))
     service, world = _setup(monkeypatch, world)
     _disk_alarm(world)
+    assert service._scan_server("US400CND") == []
+    assert world.notifications == []
+    # 库恢复后同一指标立刻能投递（没有卡在冷却期）
+    world.fail_servers = set()
     assert service._scan_server("US400CND") == ["磁盘使用率"]
-    assert world.delivered_servers() == ["US400CNA"]
 
 
 # ----------------------------------------------------------- 兜底与不丢告警
@@ -291,13 +283,13 @@ def test_duplicate_receiver_config_delivers_once(monkeypatch):
     assert len(world.notifications) == 1
 
 
-def test_multiple_receivers_split_across_lpars(monkeypatch):
+def test_only_receivers_on_firing_lpar_get_alert(monkeypatch):
     world = _World(users={"US400CND": ["OPS1"], "US400CNA": ["OPS2"]})
     service, world = _setup(monkeypatch, world, receivers="OPS1, OPS2")
     _disk_alarm(world)
     service._scan_server("US400CND")
-    pairs = sorted((n["server"], n["username"]) for n in world.notifications)
-    assert pairs == [("US400CNA", "OPS2"), ("US400CND", "OPS1")]
+    pairs = [(n["server"], n["username"]) for n in world.notifications]
+    assert pairs == [("US400CND", "OPS1")]
 
 
 # ----------------------------------------------------------- 冷却
@@ -317,8 +309,9 @@ def test_cooldown_keyed_by_server(monkeypatch):
     _disk_alarm(world)
     assert "磁盘使用率" in service._scan_server("US400CND")
     assert "磁盘使用率" in service._scan_server("US400CNA")
-    # 每台各收到一条（触发库 + 对方库各一次投递）
-    assert len(world.notifications) == 4
+    # 每台各收到一条，互不重复
+    assert len(world.notifications) == 2
+    assert world.delivered_servers() == ["US400CNA", "US400CND"]
 
 
 def test_evaluate_once_calls_in_context(monkeypatch):

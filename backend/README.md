@@ -71,7 +71,7 @@ uv run pytest
 | `app/db/db2.py` | pyodbc 连接池、`?` 参数编译、分页内联、自增 ID 取回 |
 | `app/db/engines.py` | 1 控制库 + N 业务库引擎工厂 |
 | `services/access_evaluator.py` | 权限求值内核：EVERYONE/GROUP 叠加、个人精确行、PUBLIC 区、祖先传导 |
-| `services/monitor_alerts.py` | 跨 LPAR 监控采样评估与超阈值告警（SSE 即时推送通知） |
+| `services/monitor_alerts.py` | 各 LPAR 监控采样评估与超阈值告警（写本 LPAR 通知，SSE 即时推送） |
 | `core/notify_bus.py` | 通知事件总线：SSE 连接与通知写入点之间的进程内 pub/sub |
 | `core/cache.py` | TTL 缓存与近似滑动窗口计数（登录限流） |
 

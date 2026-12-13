@@ -9,6 +9,4 @@ export function getServerOptions() {
   return request.get('/servers/options')
 }
 
-export function switchServer(server) {
-  return request.post('/servers/switch', { server })
-}
+// 注意：没有「切换服务器」接口。各 LPAR 的口令独立，切换 LPAR 必须重新登录。

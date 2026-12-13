@@ -140,7 +140,8 @@
     "loginLock": {
       "open": "Login lockouts",
       "title": "Login lockouts",
-      "hint": "Failure counts are global (shared by all LPARs). Unlocking lets the account retry immediately.",
+      "hint": "Failure counts are kept per LPAR. Wrong passwords on one server lock only that server. Unlocking lets the account retry immediately.",
+      "server": "LPAR",
       "username": "Username",
       "failCount": "Failures",
       "lockedUntil": "Locked until",
@@ -149,7 +150,7 @@
       "counting": "Counting",
       "action": "Action",
       "unlock": "Unlock",
-      "unlockConfirm": "Unlock sign-in for {user}?",
+      "unlockConfirm": "Unlock sign-in for {user} on {server}?",
       "unlocked": "Unlocked",
       "empty": "No account has failed attempts or a lockout",
       "loadFailed": "Failed to load",
@@ -206,7 +207,9 @@
     "languageCurrent": "Current language: English (click to switch)",
     "notifications": "Notifications",
     "server": "AS400 Server",
-    "serverMenuMissing": "This page is unavailable on that server, returned to home",
+    "serverSwitchTitle": "Switch server",
+    "serverSwitchMessage": "Switching to {server} needs a new sign-in: each IBM i server has its own user name and password. Continue?",
+    "serverSwitchConfirm": "Sign in again",
     "mock": "Mock",
     "collapse": "Collapse menu",
     "expand": "Expand menu",
@@ -577,7 +580,6 @@
     "markAll": "Mark all read",
     "markRead": "Mark read",
     "loadFailed": "Failed to load notifications",
-    "serverSwitched": "Server switched",
     "permissionReloaded": "Permissions reloaded"
   },
   "audit": {

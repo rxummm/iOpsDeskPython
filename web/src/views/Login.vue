@@ -14,7 +14,7 @@
             style="width: 100%"
           >
             <el-option
-              v-for="server in serverStore.allServers"
+              v-for="server in serverStore.servers"
               :key="server"
               :label="server"
               :value="server"
@@ -72,8 +72,11 @@ const rules = {
 onMounted(async () => {
   try {
     const data = await serverStore.fetchOptions()
-    // 默认选中后端默认机，用户可改；登录后该机即「登录机」，也是逃生口
-    form.server = data.current || serverStore.allServers[0] || ''
+    // 从顶栏「切换服务器」跳来时带上 ?server=：优先选中它，否则用后端默认机
+    const requested = typeof route.query.server === 'string' ? route.query.server.toUpperCase() : ''
+    form.server = serverStore.servers.includes(requested)
+      ? requested
+      : (data.current || serverStore.servers[0] || '')
   } catch (e) {
     showWarning(e, 'login.fetchServersFailed')
   }
@@ -86,7 +89,7 @@ async function submit() {
   loading.value = true
   try {
     await login({ username: form.username, password: form.password, server: form.server })
-    // 登录后当前 LPAR 就是所选服务器；刷新菜单以拿到该 LPAR 的整套权限
+    // 会话锁定在所选服务器：刷新菜单以拿到那台的整套权限
     await menuStore.fetchMenus()
     await serverStore.fetchServers().catch(() => {})
     ElMessage.success(t('login.success'))

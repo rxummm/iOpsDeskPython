@@ -64,7 +64,6 @@ import { getServers } from '../api/servers'
 import { getOrders } from '../api/orders'
 import { getInventories } from '../api/inventory'
 import { getMonitorJobs } from '../api/monitor'
-import { useServerReload } from '../utils/useServerReload'
 import { useMenuStore } from '../stores/menu'
 import { showWarning } from '../utils/response'
 
@@ -137,7 +136,6 @@ async function load() {
 }
 
 onMounted(load)
-useServerReload(load)
 </script>
 
 <style scoped>

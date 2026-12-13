@@ -3,27 +3,27 @@
 设计：
 - 每轮遍历 4 台 LPAR 的库，取各类型最新采样行（SQL 按时间倒序 FETCH FIRST 1）；
 - 按阈值规则评估，超阈值且冷却已过的 (server, 指标) 生成一条通知；
-- 通知表按 LPAR 分库（query_notifications 只查当前 server 上下文），所以告警
-  投递到「接收人账号存在的每台 LPAR」，而不是只写触发告警的那台库——否则接收人
-  换一台 LPAR 登录就永远看不到这条告警；
-- 未配置接收人（MONITOR_ALERT_RECEIVERS 为空）时兜底投给各 LPAR 的管理员账号，
-  不再只打一条 warning 就当作已处理；确实无人可投时打 error 且不占用冷却位，
-  下轮继续尝试，避免告警被静默吞掉；
+- 会话与数据都按 LPAR 隔离：告警只写进触发它的那台 LPAR 的通知表，
+  不跨库复制；用户在别的 LPAR 登录时只看到那台自己的告警；
+- 接收人（MONITOR_ALERT_RECEIVERS）只在触发告警的 LPAR 上校验账号，
+  不在那台机上就跳过；未配置接收人时兜底投给该 LPAR 的管理员账号；
+- 确实无人可投时打 error 且不占用冷却位，下轮继续尝试，避免告警被静默吞掉；
 - 冷却状态与恢复检测都在进程内，重启后重新进入冷却计时（可接受）。
 """
 
 import logging
 import threading
 import time
-import uuid
 from typing import Callable
 
 from app.core.config import get_settings
 from app.db.server_context import run_with
 from app.repo import business_data as bd
-from app.services.notification_sync import alert_link
 
 logger = logging.getLogger(__name__)
+
+# 告警通知跳转的页面：单台 LPAR 内没有跨库副本，不需要分组键
+ALERT_LINK = "/monitor/system"
 
 # 同一类提示的最小间隔（秒）：评估周期默认 60s，避免每轮重复刷同一条日志
 _LOG_INTERVAL = 300
@@ -106,54 +106,49 @@ class MonitorAlertService:
     # ------------------------------------------------------------- 投递
 
     def _deliver(self, server: str, title: str, content: str) -> list[tuple[str, str]]:
-        """把告警写到每台「接收人存在」的 LPAR，返回已投递的 (server, username)。
+        """把告警写进触发它的那台 LPAR，返回已投递的 (server, username)。
 
-        接收人账号可能只存在于某几台 LPAR 的业务库（登录校验按 LPAR 分库），
-        这里逐台核对账号是否存在再落通知，避免出现永远无人可见的孤儿通知。
+        通知表按 LPAR 分库，用户只会在自己登录的那台看到通知，所以不再跨库复制；
+        接收人账号也必须在那台存在，否则这条告警对谁都不可见。
         """
-        from app.db.as400_servers import get_as400_servers
-
         configured = self._receivers()
         delivered: list[tuple[str, str]] = []
         found: set[str] = set()
-        # 各 LPAR 的副本共用一个带 alert key 的 link，已读状态才能跨库同步
-        link = alert_link("/monitor/system", f"{server.upper()}-{uuid.uuid4().hex[:12]}")
 
-        for target in get_as400_servers().servers():
-            def _push() -> None:
-                names = configured or self._admin_receivers(target)
-                for name in names:
-                    try:
-                        if not bd.user_enabled(name):
-                            continue
-                    except Exception as exc:
-                        self._log_throttled(f"exists:{target}:{name}", logging.WARNING,
-                                            "[monitor-alert] server=%s 校验账号 %s 失败: %s",
-                                            target, name, exc)
+        def _push() -> None:
+            names = configured or self._admin_receivers(server)
+            for name in names:
+                try:
+                    if not bd.user_enabled(name):
                         continue
-                    found.add(name.upper())
-                    try:
-                        bd.insert_notification(name, title, content, "ALERT",
-                                               link=link, server=target)
-                        delivered.append((target, name.upper()))
-                    except Exception as exc:
-                        self._log_throttled(f"insert:{target}:{name}", logging.WARNING,
-                                            "[monitor-alert] 通知写入失败 user=%s server=%s: %s",
-                                            name, target, exc)
+                except Exception as exc:
+                    self._log_throttled(f"exists:{server}:{name}", logging.WARNING,
+                                        "[monitor-alert] server=%s 校验账号 %s 失败: %s",
+                                        server, name, exc)
+                    continue
+                found.add(name.upper())
+                try:
+                    bd.insert_notification(name, title, content, "ALERT",
+                                           link=ALERT_LINK, server=server)
+                    delivered.append((server, name.upper()))
+                except Exception as exc:
+                    self._log_throttled(f"insert:{server}:{name}", logging.WARNING,
+                                        "[monitor-alert] 通知写入失败 user=%s server=%s: %s",
+                                        name, server, exc)
 
-            try:
-                run_with(target, _push)
-            except Exception as exc:  # pragma: no cover - 上下文/连接层异常
-                self._log_throttled("server:" + target, logging.WARNING,
-                                    "[monitor-alert] server=%s 告警投递失败: %s", target, exc)
+        try:
+            run_with(server, _push)
+        except Exception as exc:  # pragma: no cover - 上下文/连接层异常
+            self._log_throttled("server:" + server, logging.WARNING,
+                                "[monitor-alert] server=%s 告警投递失败: %s", server, exc)
 
         if not delivered:
             if configured:
                 missing = [r for r in configured if r not in found]
                 if missing:
-                    self._log_throttled("missing:" + ",".join(missing), logging.ERROR,
-                                        "[monitor-alert] 接收人账号在所有 LPAR 都不存在或未启用: "
-                                        "%s（告警未投递: %s）", ",".join(missing), title)
+                    self._log_throttled("missing:" + server + ":" + ",".join(missing), logging.ERROR,
+                                        "[monitor-alert] 接收人账号在 %s 上不存在或未启用: "
+                                        "%s（告警未投递: %s）", server, ",".join(missing), title)
             self._log_throttled("nodest:" + server.upper(), logging.ERROR,
                                 "[monitor-alert] %s 的告警未投递（无可用接收人，或写入失败见上方日志），"
                                 "保留冷却位下轮重试: %s", server, title)

@@ -290,7 +290,6 @@ import TimeText from '../components/TimeText.vue'
 import { resolveMenuIcon } from '../utils/menuIcon'
 import { useMenuStore } from '../stores/menu'
 import { useServerStore } from '../stores/server'
-import { useServerReload } from '../utils/useServerReload'
 import { showError, unwrap, unwrapList } from '../utils/response'
 import {
   getAccessMenus,
@@ -673,15 +672,6 @@ onMounted(async () => {
   }
 })
 
-// 切换 LPAR 后菜单/授权/申请全部换了一套数据，这里整体重取并回到当前 tab
-useServerReload(async () => {
-  loadedTabs.value = new Set(['tree'])
-  minePage.value = 1
-  inboxPage.value = 1
-  await menuStore.fetchMenus().catch(() => {})
-  await loadMenus()
-  onTabChange(activeTab.value)
-})
 </script>
 
 <style scoped>

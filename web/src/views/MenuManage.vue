@@ -147,7 +147,6 @@ import { createMenu, updateMenu, deleteMenu, listMenus, reloadPermissions } from
 import { useMenuStore } from '../stores/menu'
 import { resolveMenuIcon } from '../utils/menuIcon'
 import { MENU_TYPE_TAG_MAP } from '../utils/tagType'
-import { useServerReload } from '../utils/useServerReload'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useDict } from '../composables/useDict'
 import { useFormDialog } from '../composables/useFormDialog'
@@ -345,7 +344,6 @@ async function toggleField(row, field, value) {
 }
 
 onMounted(load)
-useServerReload(load)
 </script>
 
 <style scoped>

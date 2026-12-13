@@ -57,6 +57,7 @@
         </el-button>
       </div>
       <el-table v-loading="loadingLocked" :data="lockedRows" size="small" border>
+        <el-table-column prop="server" :label="t('system.loginLock.server')" width="110" />
         <el-table-column prop="username" :label="t('system.loginLock.username')" min-width="120" />
         <el-table-column prop="failCount" :label="t('system.loginLock.failCount')" width="90" />
         <el-table-column :label="t('system.loginLock.lockedUntil')" width="170">
@@ -71,7 +72,7 @@
         </el-table-column>
         <el-table-column :label="t('system.loginLock.action')" width="90">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="unlock(row.username)">
+            <el-button link type="primary" size="small" @click="unlock(row)">
               {{ t('system.loginLock.unlock') }}
             </el-button>
           </template>
@@ -148,10 +149,10 @@ async function loadLocked() {
   }
 }
 
-async function unlock(username) {
+async function unlock(row) {
   try {
     await ElMessageBox.confirm(
-      t('system.loginLock.unlockConfirm', { user: username }),
+      t('system.loginLock.unlockConfirm', { user: row.username, server: row.server || '—' }),
       t('system.loginLock.title'),
       { type: 'warning' }
     )
@@ -159,7 +160,7 @@ async function unlock(username) {
     return
   }
   try {
-    await unlockLoginAttempt(username)
+    await unlockLoginAttempt(row.username, row.server)
     ElMessage.success(t('system.loginLock.unlocked'))
     await loadLocked()
   } catch (e) {

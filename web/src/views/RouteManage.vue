@@ -106,7 +106,6 @@ import { listMenus, createMenu, updateMenu, syncRoutes, reloadPermissions } from
 import { useMenuStore } from '../stores/menu'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useFormDialog } from '../composables/useFormDialog'
-import { useServerReload } from '../utils/useServerReload'
 import { showError, unwrapList } from '../utils/response'
 
 const { t } = useI18n()
@@ -273,5 +272,4 @@ async function sync() {
 }
 
 onMounted(load)
-useServerReload(load)
 </script>

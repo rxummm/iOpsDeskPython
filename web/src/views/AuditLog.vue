@@ -159,14 +159,12 @@ const {
 } = useTablePage({
   fetchApi: (query) => listAuditLogs(query),
   defaultSize: 50,
-  // 审计表全局集中（自带 SERVER 列），不随 LPAR 切换，所以不使用 useServerReload
+  // 审计表全局集中（自带 SERVER 列），可跨 LPAR 查询
   defaultParams: () => ({ username: '', action: '', server: '', traceId: '', from: '', to: '' }),
 })
 
-/** LPAR 下拉直接用服务端下发的全集，未加载时退回可切换列表 */
-const serverOptions = computed(() =>
-  serverStore.allServers.length ? serverStore.allServers : serverStore.servers,
-)
+/** LPAR 下拉直接用服务端下发的全部 LPAR */
+const serverOptions = computed(() => serverStore.servers)
 
 /**
  * 时间范围与 params.from/to 双向映射，交给 useTablePage 一起发给后端。

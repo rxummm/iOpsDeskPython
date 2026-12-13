@@ -1,6 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showError, unwrapList } from '../utils/response'
-import { useServerReload } from '../utils/useServerReload'
 
 /**
  * 只读列表页的通用数据加载（监控页等）：一次性拉全量、不分页、切服务器后重载。
@@ -53,7 +52,6 @@ export function useSimpleList(fetchApi, errorKey = 'common.loadFailed', options 
     load()
     startPolling()
   })
-  useServerReload(load)
   onBeforeUnmount(stopPolling)
 
   return { rows, loading, load, autoRefresh, pollMs, lastUpdatedAt }

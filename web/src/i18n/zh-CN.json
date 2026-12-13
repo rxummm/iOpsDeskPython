@@ -140,7 +140,8 @@
     "loginLock": {
       "open": "登录锁定",
       "title": "登录失败锁定",
-      "hint": "失败计数为全局（所有 LPAR 共用），解锁后该账号可立即重试。",
+      "hint": "失败计数按 LPAR 分开：一台机输错只锁那台的登录，解锁后该账号可立即重试。",
+      "server": "LPAR",
       "username": "用户名",
       "failCount": "失败次数",
       "lockedUntil": "锁定至",
@@ -149,7 +150,7 @@
       "counting": "计次中",
       "action": "操作",
       "unlock": "解锁",
-      "unlockConfirm": "确认解除 {user} 的登录锁定？",
+      "unlockConfirm": "确认解除 {server} 上 {user} 的登录锁定？",
       "unlocked": "已解锁",
       "empty": "当前没有失败计次或锁定的账号",
       "loadFailed": "加载失败",
@@ -206,7 +207,9 @@
     "languageCurrent": "当前语言：中文（点击切换）",
     "notifications": "通知",
     "server": "AS400 服务器",
-    "serverMenuMissing": "当前页面在该服务器上不可用，已返回首页",
+    "serverSwitchTitle": "切换服务器",
+    "serverSwitchMessage": "切换到 {server} 需要重新登录：每个 IBM i 服务器的用户名与口令互相独立。继续？",
+    "serverSwitchConfirm": "重新登录",
     "mock": "模拟环境",
     "collapse": "折叠菜单",
     "expand": "展开菜单",
@@ -577,7 +580,6 @@
     "markAll": "全部已读",
     "markRead": "标记已读",
     "loadFailed": "通知加载失败",
-    "serverSwitched": "服务器已切换",
     "permissionReloaded": "权限配置已重新加载"
   },
   "audit": {

@@ -141,7 +141,6 @@ import StatusTag from '../components/StatusTag.vue'
 import {
   getInventories, getInventory, createInventory, updateInventory, deleteInventory,
 } from '../api/inventory'
-import { useServerReload } from '../utils/useServerReload'
 import { useMenuStore } from '../stores/menu'
 import { COMMON_STATUS_TAG_MAP as commonStatusMap } from '../utils/tagType'
 import { useColumnSettings } from '../composables/useColumnSettings'
@@ -259,5 +258,4 @@ const rowActions = computed(() => {
   ]
 })
 
-useServerReload(load)
 </script>

@@ -3,7 +3,8 @@
 - access 30 分钟 + refresh 7 天
 - kid 头 + 密钥 Map 支持多密钥轮换
 - JWT_KEYS 格式：kid1=b64:<base64>,kid2=<至少 32 字节的原始字符串>
-- 声明：sub / typ / groups / superAdmin / srv / lsrv / ver / jti / iat / exp
+- 声明：sub / typ / groups / superAdmin / srv / ver / jti / iat / exp
+- srv 是本次会话唯一的 LPAR：换 LPAR 必须重新登录，所以没有「登录机」声明
 """
 
 import base64
@@ -88,7 +89,6 @@ class JwtTokenProvider:
             "groups": list(user.groups),
             "superAdmin": user.super_admin,
             "srv": user.server,
-            "lsrv": user.login_server,
             "ver": user.token_version,
             "jti": str(uuid.uuid4()),
             "iat": dt.datetime.now(dt.timezone.utc),
@@ -125,7 +125,6 @@ class JwtTokenProvider:
             groups=groups,
             super_admin=super_admin,
             server=claims.get("srv"),
-            login_server=claims.get("lsrv"),
         )
         version = claims.get("ver")
         user.token_version = int(version) if version is not None else 0

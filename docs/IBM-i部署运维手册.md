@@ -326,7 +326,7 @@ PASE 中文件名区分大小写。后文统一使用小写路径 `/home/iopsdes
 
 | 表 | 用途 | 关键列 |
 | --- | --- | --- |
-| `LOGIN_ATTEMPT` | 登录失败计数与锁定 | `ID, USERNAME, FAIL_COUNT, LOCKED_UNTIL, UPDATE_TIME` |
+| `LOGIN_ATTEMPT` | 登录失败计数与锁定（按 LPAR 区分） | `ID, SERVER, USERNAME, FAIL_COUNT, LOCKED_UNTIL, UPDATE_TIME` |
 | `USER_TOKEN_VERSION` | 用户令牌版本（强制下线） | `USERNAME, TOKEN_VERSION` |
 | `REVOKED_TOKEN` | 已吊销 refreshToken | `JTI, EXPIRES_AT` |
 | `ERROR_CODE` | 业务错误码文案（可热加载） | `CODE, MESSAGE, ENABLED` |
@@ -669,6 +669,8 @@ grep -E '数据源|启动自检' /home/iopsdesk/logs/app.log
 | 输错计数 | 由 IBM i 系统值 `QMAXSIGN` / `QMAXSGNACN` 管理，和 5250 登录共用；连续输错可能禁用简名 |
 | 后端限流仍生效 | `LOGIN_RATE_LIMIT_*` 还在：同一 IP 短时间大量失败仍会返回 429 |
 | 跨 LPAR 登录 | 用户在哪台 LPAR 有简名，就在登录页选哪台；其他 LPAR 没有简名会登录失败，属正常 |
+| 切换 LPAR | 顶栏切换会先登出再回登录页（目标机已预选）；各 LPAR 口令独立，必须重输 |
+| 失败锁定按机 | 一台 LPAR 连输 5 次只锁那台，同账号在其它 LPAR 仍可登录 |
 
 ### 4.5 启动脚本
 
@@ -1060,10 +1062,11 @@ tail -n 100 /home/iopsdesk/logs/uvicorn.out
 - [ ] 浏览器打开首页，能跳转登录页。
 - [ ] 登录成功，侧边栏菜单按账号权限显示。
 - [ ] 用现场真实 IBM i 简名 + 正确口令能登录，错口令提示“用户名或密码错误”。
-- [ ] 切换 LPAR 成功，菜单随之刷新；目标 LPAR 无账号时提示明确。
+- [ ] 顶栏切换 LPAR 会提示需重新登录，确认后回到登录页并预选目标 LPAR。
+- [ ] 在目标 LPAR 用该机口令登录成功，菜单与数据来自该机。
 - [ ] 订单列表、库存、库位页面能打开并查询。
 - [ ] 4 个监控页能显示数据。
-- [ ] 通知中心角标可消失；告警副本在各 LPAR 同步已读。
+- [ ] 通知中心角标可消失；告警只出现在触发它的那台 LPAR。
 - [ ] 系统管理 → 权限管理、菜单管理、审计日志可访问。
 - [ ] 审计日志 Excel 导出成功。
 - [ ] 普通账号访问无权限页面被拦截（HTTP 403 / 业务码 2003）。
@@ -1364,14 +1367,14 @@ mv /home/iopsdesk/web/dist.bak.$STAMP /home/iopsdesk/web/dist
 | 模块 | 功能 |
 | --- | --- |
 | 认证 `auth` | 登录、刷新令牌、退出；JWT 多密钥轮换；Cookie 会话；登录限流；失败锁定 |
-| 服务器 `servers` | LPAR 列表、当前 LPAR、切换 LPAR；切换时校验目标 LPAR 账号；失败回滚 |
+| 服务器 `servers` | LPAR 列表与当前会话所在 LPAR（切换 LPAR = 重新登录） |
 | 菜单 `menus` | 按当前用户返回菜单树（含 level 与不可用原因） |
 | 权限 `access` | 可申请菜单目录、提交申请、我的申请、取消、审批收件箱、通过、拒绝 |
 | 管理 `admin` | 菜单 CRUD、路由同步、权限缓存重载、错误码重载、批量授权、撤销授权、审批人维护、会话吊销、登录解锁、审计查询与导出 |
 | 订单 `orders` | 分页查询、详情、新建、修改（乐观锁）、删除、统计、Excel 导出、PDF 导出、Excel 导入 |
 | 库存 `inventory` | 库存分页/详情/增改删；库位分页/详情/增改删 |
 | 监控 `monitor` | 作业、性能、消息队列、系统状态，各取最近 200 条 |
-| 通知 `notifications` | 分页列表、未读数、单条已读、全部已读、SSE 实时推送；告警副本跨 LPAR 同步已读 |
+| 通知 `notifications` | 分页列表、未读数、单条已读、全部已读、SSE 实时推送（按 LPAR 分库） |
 | 健康检查 | 存活探针、就绪探针 |
 | 审计 | 关键动作异步写 `AUDIT_LOG`；输出 `X-Trace-Id` |
 | 后台任务 | 授权过期清理、吊销记录清理、监控告警评估 |
@@ -1441,7 +1444,7 @@ iOpsDeskPython/
 │   │   ├── main.py                  # FastAPI 入口、中间件、后台线程、启动自检
 │   │   ├── api/v1/
 │   │   │   ├── auth.py              # 登录/刷新/退出
-│   │   │   ├── servers.py           # LPAR 列表与切换
+│   │   │   ├── servers.py           # LPAR 列表与当前 LPAR
 │   │   │   ├── menus.py             # 当前用户菜单树
 │   │   │   ├── access.py            # 权限申请与审批
 │   │   │   ├── admin.py             # 系统管理全部接口
@@ -1455,7 +1458,7 @@ iOpsDeskPython/
 │   │   ├── middleware/              # 认证与请求路由中间件
 │   │   ├── repo/                    # 数据访问：业务、权限、菜单、表结构
 │   │   ├── security/                # JWT、Cookie、登录用户
-│   │   └── services/                # 认证、权限求值、审计、告警、通知同步、限流
+│   │   └── services/                # 认证、权限求值、审计、告警、限流
 │   ├── tests/                       # pytest 用例
 │   ├── pyproject.toml
 │   ├── .env.example
@@ -1499,8 +1502,7 @@ iOpsDeskPython/
 | `backend/app/db/ibmi_odbc.py` | 登录口令校验（IBM i 简名 + 口令） |
 | `docs/sql/ibmi-iopsdesk-ddl.sql` | 17 张表的建表脚本 |
 | `backend/app/services/access_evaluator.py` | 权限求值内核 |
-| `backend/app/services/monitor_alerts.py` | 告警采样、去重、跨 LPAR 投递 |
-| `backend/app/services/notification_sync.py` | 告警副本已读同步 |
+| `backend/app/services/monitor_alerts.py` | 告警采样、冷却去重、写本 LPAR 通知 |
 | `backend/app/services/audit_service.py` | 审计异步落库与导出查询 |
 | `web/src/router/index.js` | 路由与前端权限守卫 |
 | `web/src/api/request.js` | Cookie 会话、401 刷新、统一错误信封 |
@@ -1519,7 +1521,7 @@ iOpsDeskPython/
 | 模块 | 方法与路径 |
 | --- | --- |
 | 认证 | `POST /auth/login`、`POST /auth/refresh`、`POST /auth/logout` |
-| 服务器 | `GET /servers/options`、`GET /servers`、`POST /servers/switch` |
+| 服务器 | `GET /servers/options`、`GET /servers`（切换 LPAR 需重新登录，无切换接口） |
 | 菜单 | `GET /menus` |
 | 权限申请 | `GET /access/menus`、`GET /access/catalog`、`POST /access/requests`、`GET /access/requests/mine`、`POST /access/requests/{id}/cancel`、`GET /access/requests/inbox`、`POST /access/requests/{id}/approve`、`POST /access/requests/{id}/reject` |
 | 订单 | `GET /orders`、`GET /orders/stats`、`GET /orders/export/excel`、`GET /orders/export/pdf`、`POST /orders/import/excel`、`POST /orders`、`GET /orders/{id}`、`PUT /orders/{id}`、`DELETE /orders/{id}` |

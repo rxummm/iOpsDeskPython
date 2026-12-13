@@ -182,7 +182,6 @@ import {
   importExcel,
 } from '../api/orders'
 import { downloadBlob } from '../utils/download'
-import { useServerReload } from '../utils/useServerReload'
 import { ORDER_STATUS_TAG_MAP as orderStatusMap } from '../utils/tagType'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useDict } from '../composables/useDict'
@@ -353,5 +352,4 @@ async function handleBeforeUpload(file) {
 }
 
 onMounted(loadStats)
-useServerReload(refreshAll)
 </script>

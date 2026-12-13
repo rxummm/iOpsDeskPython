@@ -2,7 +2,7 @@
   <div class="header-right">
     <span class="server-label">{{ t('header.server') }}</span>
     <el-select
-      v-model="serverStore.current"
+      :model-value="serverStore.current"
       size="small"
       style="width: 140px"
       :loading="serverStore.loading"
@@ -155,7 +155,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown, Bell, Brush, Check, FullScreen, Key, Lock, Moon, Refresh, Sunny, SwitchButton, User,
 } from '@element-plus/icons-vue'
@@ -165,7 +165,6 @@ import { useTagsStore } from '../stores/tags'
 import { useTheme } from '../composables/useTheme'
 import { setLocale } from '../i18n'
 import { showError, showWarning, unwrap, unwrapList } from '../utils/response'
-import { APP_EVENTS } from '../constants/events'
 import TimeText from '../components/TimeText.vue'
 import {
   getNotifications,
@@ -330,24 +329,24 @@ watch(() => menuStore.loggedIn, (loggedIn) => {
 }, { immediate: true })
 
 async function handleServerChange(server) {
+  if (!server || server === serverStore.current) return
   try {
-    // switchTo 内部已经重新拉取菜单：每台 LPAR 的菜单/权限是独立一套
-    await serverStore.switchTo(server)
-    ElMessage.success(`${t('notifications.serverSwitched')}: ${server}`)
-    // 当前页面在目标 LPAR 上可能根本不存在（演示环境故意做了差异），
-    // 这时不能停在原地，否则用户看到的是“空页面 + 无权限菜单”。
-    const menuKey = route.meta?.menuKey
-    if (menuKey) {
-      const menu = menuStore.flatMenus.find((item) => item.menuKey === menuKey)
-      if (!menu || menu.canAccess === false) {
-        ElMessage.warning(t('header.serverMenuMissing'))
-        router.replace('/')
-      }
-    }
-    window.dispatchEvent(new CustomEvent(APP_EVENTS.SERVER_CHANGED, { detail: server }))
-  } catch (error) {
-    showError(error, 'common.requestFailed')
-    await serverStore.fetchServers().catch(() => {})
+    await ElMessageBox.confirm(
+      t('header.serverSwitchMessage', { server }),
+      t('header.serverSwitchTitle'),
+      { type: 'warning', confirmButtonText: t('header.serverSwitchConfirm') },
+    )
+  } catch {
+    // 取消：下拉框绑定的是当前值，不会改动状态
+    return
+  }
+  serverStore.loading = true
+  try {
+    // 每个 LPAR 的用户名与口令互相独立：不重签 token，直接结束本会话再回登录页
+    await menuStore.logout()
+    router.replace({ name: 'login', query: { server } })
+  } finally {
+    serverStore.loading = false
   }
 }
 

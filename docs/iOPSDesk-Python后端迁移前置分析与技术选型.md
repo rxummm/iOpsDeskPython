@@ -20,7 +20,7 @@
 **约束主线**：
 1. 前端（`iOpsDesk/web`）**不重构、不改代码**，仅通过 Vite dev-proxy 指向 Python 后端（或部署时指向新后端地址）；
 2. 因此所有 HTTP 契约（路径、方法、请求/响应格式、Cookie、SSE 事件、响应头）必须 **1:1 与 Java 版保持一致**（见 §3）；
-3. 业务行为对齐：登录/刷新/登出、四台 LPAR 切换、菜单-组权限、申请审批、审计、通知 SSE、订单 Excel/PDF 导入导出、登录限流与账户锁定、强制下线。
+3. 业务行为对齐：登录/刷新/登出、LPAR 选择与重新登录、菜单-组权限、申请审批、审计、通知 SSE、订单 Excel/PDF 导入导出、登录限流与账户锁定、强制下线。
 
 ---
 
@@ -57,7 +57,7 @@
 | auth | `POST /auth/logout` | 吊销 refresh token + 清 Cookie |
 | admin/session | `POST /admin/sessions/{username}/revoke` | 递增 `USER_TOKEN_VERSION` 强制下线 |
 | admin/attempt | `GET /admin/login-attempts`；`POST /admin/login-attempts/{username}/unlock` | 登录尝试查询/解锁 |
-| system | `GET /servers/options`（匿名）；`GET /servers`；`POST /servers/switch` | 4 台 LPAR 列表、当前、切换 |
+| system | `GET /servers/options`（匿名）；`GET /servers` | LPAR 列表与当前 LPAR（切换 LPAR 需重新登录） |
 | menu | `GET /menus`（匿名） | PUBLIC/LOGIN/GROUP 三级菜单树，组命中 `canAccess` |
 | order | `GET /orders`、`GET /orders/{id}`、`POST/PUT/DELETE /orders[/{id}]`、`GET /orders/stats`、`GET /orders/export/excel`、`GET /orders/export/pdf`、`POST /orders/import/excel`(multipart) | 分页 `page/size`（size 上限 100）、@Version 乐观锁、Excel 导入返回逐行错误 |
 | inventory | `GET /inventory`、CRUD `/inventory/{id}`、`GET /inventory/locations`、库位 CRUD | 同分页/乐观锁 |
@@ -71,10 +71,10 @@
 
 ### 2.3 关键业务规则（必须复刻）
 
-1. **登录即锁 LPAR**：登录时选定 server → Cookie `AS400_SERVER`（匿名接口路由用）+ JWT 内 `srv`（权威）/`lsrv`（登录机）；后续切换只重签 token 不需重输密码。
-2. **JWT claims**：`sub`(username)、`typ`(access|refresh)、`groups`、`superAdmin`、`srv`、`lsrv`、`ver`(tokenVersion)、`jti`；access 30min / refresh 7d。
+1. **登录即锁 LPAR**：登录时选定 server → Cookie `AS400_SERVER`（匿名接口路由用）+ JWT 内 `srv`（唯一 LPAR，权威）；切换 LPAR 必须重新登录（用户名/口令可能不同）。
+2. **JWT claims**：`sub`(username)、`typ`(access|refresh)、`groups`、`superAdmin`、`srv`、`ver`(tokenVersion)、`jti`；access 30min / refresh 7d。
 3. **令牌体系**：refresh 每次刷新都轮换并吊销旧 `jti`（`REVOKED_TOKEN` 表）；强制下线递增 `USER_TOKEN_VERSION`，刷新时校验 `ver` 必须匹配。
-4. **登录限流**：IP 口径支持 `remote-addr`（直连）与 `forwarded-header`（反代，必须配 `trusted-proxies` 否则拒绝启动）；每 IP 60 次/分、失败 10 次/分触发 429；每用户名失败 5 次 → 锁 15 分钟（跨 4 台 LPAR 全局计数，文案统一防枚举）。
+4. **登录限流**：IP 口径支持 `remote-addr`（直连）与 `forwarded-header`（反代，必须配 `trusted-proxies` 否则拒绝启动）；每 IP 60 次/分、失败 10 次/分触发 429；每用户名失败 5 次 → 锁 15 分钟（按 (SERVER, USERNAME) 计数，文案统一防枚举）。
 5. **权限**：HTTP 层默认要求登录（仅 login/refresh/logout、GET /menus、GET /servers/options、health 放行）；方法级再叠加组权限与组/个人超管短路（`SUPER_ADMIN` 表）。
 6. **SQL 方言**：所有手写 SQL 中分页/行限制必须按 `SqlDialect` 切换（MySQL `LIMIT n` ↔ DB2 `FETCH FIRST n ROWS ONLY`）。
 7. **审计**：`LOGIN`/`LOGOUT` 等动作写 `AUDIT_LOG`（TRACE_ID/USERNAME/ACTION/TARGET/IP/RESULT/DETAIL/CREATE_TIME/SERVER），登录失败与限流拒绝也要落审计。
@@ -117,7 +117,7 @@
 | SUPER_ADMIN | 个人/组超管 | ADMIN_TYPE、ADMIN_VALUE |
 | ERROR_CODE | 错误码热加载 | CODE、MESSAGE、ENABLED |
 | AUDIT_LOG | 审计 | TRACE_ID、USERNAME、ACTION、TARGET、IP、RESULT、DETAIL、SERVER |
-| LOGIN_ATTEMPT | 登录失败锁定 | USERNAME(唯一)、FAIL_COUNT、LOCKED_UNTIL |
+| LOGIN_ATTEMPT | 登录失败锁定 | SERVER、USERNAME（联合唯一）、FAIL_COUNT、LOCKED_UNTIL |
 | FAKE_USER / FAKE_USER_GROUP | **仅模拟**：伪用户目录与组 | 真实环境废弃 |
 | NOTIFICATION | 个人通知 | USERNAME、READ_FLAG、LINK 等 |
 | ACCESS_GRANT / ACCESS_REQUEST / ACCESS_APPROVER | 申请审批 | MENU_KEY / USERNAME / STATUS / APPROVER |
@@ -301,7 +301,7 @@ D:\vueprojects\iOpsDeskPython\
 │   │   │   └── mappers\        #   复杂 SQL（XML → Python 字符串/字典）
 │   │   ├── modules\            # 按 Java 模块 1:1 映射
 │   │   │   ├── auth\           # login/refresh/logout/sessions/login-attempts
-│   │   │   ├── system\         # servers/switch + 路由上下文
+│   │   │   ├── system\         # servers（LPAR 列表/当前）+ 路由上下文
 │   │   │   ├── menu\           # menus + 组权限判定
 │   │   │   ├── order\          # CRUD + stats + 导入/导出
 │   │   │   ├── inventory\
@@ -322,7 +322,7 @@ D:\vueprojects\iOpsDeskPython\
 | Java（iOpsDesk/api/src/main/java/com/iopsdesk） | Python（backend/app） |
 |---|---|
 | module.auth | modules.auth（controller/service/jwt/security → routers/service/jwt/security） |
-| module.system（servers/switch/routingFilter） | modules.system |
+| module.system（servers/routingFilter） | modules.system |
 | module.menu | modules.menu |
 | module.order / inventory / monitor | modules.order / inventory / monitor |
 | module.notification（含 SSE） | modules.notification（StreamingResponse 实现 SSE） |
@@ -356,7 +356,7 @@ D:\vueprojects\iOpsDeskPython\
 - 冒烟：登录→刷新→登出，前端 dev-proxy 直连可走通
 
 ### 阶段 3 — 只读业务（对拍 Java 响应）
-- menus（匿名三级树）、servers/options/switch、monitor 四端点、notifications（读/未读数/标记读/SSE stream 事件对齐）
+- menus（匿名三级树）、servers/options、monitor 四端点、notifications（读/未读数/标记读/SSE stream 事件对齐）
 - 每端点 golden 对拍（§R5）
 
 ### 阶段 4 — 读写业务与导入导出

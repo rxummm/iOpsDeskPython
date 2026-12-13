@@ -398,6 +398,7 @@ def list_login_attempts(request: Request):
     for row in rows:
         data.append({
             "id": row.id,
+            "server": row.server,
             "username": row.username,
             "failCount": row.fail_count,
             "lockedUntil": fmt_datetime(row.locked_until),
@@ -407,11 +408,12 @@ def list_login_attempts(request: Request):
 
 
 @router.post("/login-attempts/{username}/unlock")
-def unlock_login(username: str, request: Request):
+def unlock_login(username: str, request: Request, server: str | None = None):
     require_can_use(request, _SYSTEM_KEY)
     if not username.strip():
         raise BusinessException(ErrorCode.BAD_REQUEST, "用户名不能为空")
-    result = login_attempt_store.unlock(username.strip())
+    # 不传 server 时清掉该账号在所有 LPAR 的失败计数
+    result = login_attempt_store.unlock(username.strip(), server)
     return {"code": 0, "message": "success", "data": result}
 
 

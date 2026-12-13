@@ -119,7 +119,6 @@ import TableActions from '../components/TableActions.vue'
 import DataTable from '../components/DataTable.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { getLocations, getLocation, createLocation, updateLocation, deleteLocation } from '../api/inventory'
-import { useServerReload } from '../utils/useServerReload'
 import { COMMON_STATUS_TAG_MAP as commonStatusMap } from '../utils/tagType'
 import { useColumnSettings } from '../composables/useColumnSettings'
 import { useTablePage } from '../composables/useTablePage'
@@ -223,5 +222,4 @@ const rowActions = computed(() => [
   },
 ])
 
-useServerReload(load)
 </script>
