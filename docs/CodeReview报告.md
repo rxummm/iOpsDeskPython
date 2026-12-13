@@ -9,10 +9,10 @@
 整体代码质量高，与 Java 原版设计对齐度高：
 
 - 认证链路完整且安全：JWT 双 Token + kid 多密钥轮换 + 令牌版本强制下线 + refreshToken 黑名单 + HttpOnly Cookie（SameSite=Strict）+ IP 限流（双档计数 + 可信代理解析）。
-- 权限求值内核规范：四区叠加、OPS 区 ADMIN 来源过滤、封禁子树、向上继承，缓存键带 server 前缀防 LPAR 切换串味。
+- 权限求值内核规范：四区叠加、OPS 区 ADMIN 来源过滤、封禁子树、向上继承，缓存键带 server 前缀防不同 LPAR 串味。
 - 授权写入语义正确：`upsert_grant` 按唯一键复用 REVOKED 行（INSERTED/UPDATED/UNCHANGED 三态），彻底解决重复授权撞唯一键与"重复授权白计数"两个问题。
-- 双数据源路由无缝隙：token `srv` 声明优先于 Cookie，切换 LPAR 后菜单/权限/用户组三缓存按 server 前缀隔离。
-- 前端健壮性到位：401 单飞刷新防刷新风暴、登录态一律以服务端为准（不从 localStorage 推断）、路由守卫 fail-closed、LPAR 切换失败回滚。
+- 双数据源路由无缝隙：token `srv` 声明优先于 Cookie，不同 LPAR 的菜单/权限/用户组三缓存按 server 前缀隔离。
+- 前端健壮性到位：401 单飞刷新防刷新风暴、登录态一律以服务端为准（不从 localStorage 推断）、路由守卫 fail-closed。
 - 错误处理统一：错误码枚举 + 全局异常处理器 + 错误码文案热加载，HTTP 状态与业务 code 映射对齐 Java 侧。
 
 未发现高严重级别缺陷。以下问题按严重程度分级，均为可改进项，不影响当前闭环可用性。
@@ -65,11 +65,10 @@
 ## 三、值得保持的亮点
 
 1. **授权幂等写入**：`upsert_grant` 三态返回 + `evict_all()` 全局失效，是本次唯一键冲突修复的核心，也是后续授权功能的地基。
-2. **三缓存协同**：`EFFECTIVE_ACCESS_CACHE / MENUS_CACHE / USER_GROUPS_CACHE` 由 admin reload 统一清空，且缓存键均以 server 前缀隔离，多 LPAR 切换不会串味。
+2. **三缓存协同**：`EFFECTIVE_ACCESS_CACHE / MENUS_CACHE / USER_GROUPS_CACHE` 由 admin reload 统一清空，且缓存键均以 server 前缀隔离，不同 LPAR 不会串味。
 3. **前端拦截器质量**：401 单飞刷新（`refreshPromise` 单例）、blob 错误体读取、匿名 401 不触发刷新、会话过期清状态跳登录，边界处理完整。
-4. **LPAR 切换回滚**：`server.js switchTo` 先暂存旧状态，拉菜单失败即回滚并恢复旧 LPAR 菜单，交互稳定。
-5. **路由守卫 fail-closed**：菜单未下发 / `canAccess=false` 一律拒绝并给出原因文案，不会因 `find()` 返回 undefined 放行。
-6. **异常体系契约统一**：`BusinessException` + 错误码热加载 + HTTP 状态映射，前端按信封 code 精准提示。
+4. **路由守卫 fail-closed**：菜单未下发 / `canAccess=false` 一律拒绝并给出原因文案，不会因 `find()` 返回 undefined 放行。
+5. **异常体系契约统一**：`BusinessException` + 错误码热加载 + HTTP 状态映射，前端按信封 code 精准提示。
 
 ## 四、建议的后续改进顺序
 
@@ -80,4 +79,4 @@
 
 ## 五、结论
 
-项目已达到前端可完整登录、切换 LPAR、进入工作台的闭环目标；权限申请 → 审批 → 即时生效链路（含 REVOKED 行复用）已通过端到端验证。当前代码可直接交付使用，M1/M2 建议在下一个迭代窗口处理。
+项目已达到前端可完整登录、进入工作台的闭环目标；权限申请 → 审批 → 即时生效链路（含 REVOKED 行复用）已通过端到端验证。当前代码可直接交付使用，M1/M2 建议在下一个迭代窗口处理。

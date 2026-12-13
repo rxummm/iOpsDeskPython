@@ -22,7 +22,7 @@
 
 ## 一、结论摘要
 
-整体工程质量**良好且高于同规模项目平均水平**：分层清晰（api / services / repo / db / core），认证链路完整，权限求值内核设计严谨，SQL 全部参数化，前端对 401、路由守卫、LPAR 切换失败等边界处理比较到位。与 Java 原版的行为契约（信封、分页、错误码、状态流转）对齐度高。
+整体工程质量**良好且高于同规模项目平均水平**：分层清晰（api / services / repo / db / core），认证链路完整，权限求值内核设计严谨，SQL 全部参数化，前端对 401、路由守卫等边界处理比较到位。与 Java 原版的行为契约（信封、分页、错误码、状态流转）对齐度高。
 
 但本次全量审查发现了 **6 个高优先级缺陷**，其中 3 个会直接造成功能不可用或数据不一致，1 个与安全相关（权限变更最长 5 分钟不生效）：
 
@@ -72,8 +72,7 @@
 | L10 | 低 | web | `useTablePage` 默认 `size=1000` | 多数列表首屏拉 1000 行 |
 | L11 | 低 | web/tags | 访问标签持久化无上限 | localStorage 无界增长 |
 | L12 | 低 | web/orders | 手写 `response?.data` 解包 | 与 `unwrap()` 风格不一致 |
-| L13 | 低 | auth/servers | 切换 LPAR 不撤销旧 refreshToken | 同一用户可同时持有两套有效 refresh |
-| L14 | 低 | web/i18n | 178 个"未静态引用"提示 | 检查输出噪音，真问题容易被淹没 |
+| L13 | 低 | web/i18n | 178 个"未静态引用"提示 | 检查输出噪音，真问题容易被淹没 |
 
 ---
 
@@ -234,12 +233,11 @@
 - **L6 `CountAtCache` 无回收**：每个不同 key 永久保留一条。`forwarded-header` 模式下攻击者可伪造不同 `X-Forwarded-For` 制造大量 key（`trusted-proxies` 已缓解，但不能消除）。建议加"最近最少使用 + 容量上限"或定期清理过期项。
 - **L7 JWT 纵深**：无 `iss`/`aud`/`nbf`；refresh 轮换只靠 jti 黑名单，没有"旧 token 被重放"的检测（若攻击者先于用户刷新，用户端只是被登出，不会告警）。当前单租户内可接受。
 - **L8 `AccessRequestVO.level` 语义**：`_to_request_vo(row, user)` 里的 `level` 是**当前查看者**对 `row.menu_key` 的级别，而非申请人级别。收件箱里展示"该用户当前是 level 1/2"会误导审批人。建议改名或明确文档语义。
-- **L9 前端 GROUP 路由重复拉取**：`router.beforeEach` 对每条 `accessLevel: 'GROUP'` 路由都 `await menuStore.fetchMenus()`，每次页面切换多一次 RTT。建议用后端下发的 `version`/`ETag` 做条件请求，或仅在 `loggedIn` 变化 / LPAR 切换 / 权限变更事件后刷新。
+- **L9 前端 GROUP 路由重复拉取**：`router.beforeEach` 对每条 `accessLevel: 'GROUP'` 路由都 `await menuStore.fetchMenus()`，每次页面切换多一次 RTT。建议用后端下发的 `version`/`ETag` 做条件请求，或仅在 `loggedIn` 变化 / 权限变更事件后刷新。
 - **L10 前端默认分页 1000**：`useTablePage` 的 `defaultSize = 1000`，`AuditLog` 还显式写了 `defaultSize: 1000`。首屏拉 1000 行对审计/订单这种重表不友好。建议默认 20/50，用户主动切换大页。
 - **L11 标签栏持久化无上限**：`tags` store 把 `visitedViews` 全量写入 `localStorage`，长期使用会无界增长（虽有 `keep-alive` 上限 20，但持久化列表没有）。建议最多保留 N 条。
 - **L12 解包风格不统一**：`Orders.vue::loadStats` 用 `Array.isArray(response?.data)`，其它页面用 `unwrap()`；`AccessManage` 混用 `unwrap` / `unwrapList`。统一后可读性更好。
-- **L13 LPAR 切换不撤销旧 refreshToken**：`switch_server` 重新签发访问令牌，但旧 refreshToken 仍在有效期内（未 revoke）。同一账号可同时持有"旧 LPAR"与"新 LPAR"两套 refresh；登出只撤销当前 cookie 里的 jti。
-- **L14 i18n 检查噪音**：`check-i18n.mjs` 每次输出 178 个"未被静态引用"的 key（`menu.*` 由 `t('menu.' + key)` 动态使用），属预期行为。建议加白名单前缀，只对真正的死文案告警。
+- **L13 i18n 检查噪音**：`check-i18n.mjs` 每次输出 178 个"未被静态引用"的 key（`menu.*` 由 `t('menu.' + key)` 动态使用），属预期行为。建议加白名单前缀，只对真正的死文案告警。
 
 ---
 
@@ -265,7 +263,7 @@
 | --- | --- | --- |
 | 信封 `{code,message,data}` + 业务码/HTTP 映射 | `core/response.py`、`core/handler.py` | ✅ 一致 |
 | 分页 `{records,total,page,size}`、size ≤ 1000 | orders/inventory/notifications/access | ✅ 基本一致（access/notifications 的超限文案不同，见 L3） |
-| 登录/切换/登出/刷新 | `auth.py`、`servers.py`、`auth_service` | ✅ 一致（切换额外做了"目标机用户存在且启用"校验，属增强） |
+| 登录/登出/刷新 | `auth.py`、`servers.py`、`auth_service` | ✅ 一致 |
 | 菜单匿名只返回 PUBLIC | `menu_service.get_menus` | ✅ 一致 |
 | 可申请目录：WORK + MENU 叶子 + level<2 | `access_catalog` | ✅ 一致（叶子判定用 O(n²) 扫描，规模小可接受） |
 | 审批：仅 PENDING 可处理、approve 生成 USER/SELF/USE/ACTIVE、reject 必填 note | `access.py`、`access_data.py` | ✅ 状态机一致；⚠️ 审批人优先级不一致（M3）；事务边界外的通知（H4） |
@@ -312,14 +310,13 @@
 ## 十、值得保持的工程亮点
 
 1. **权限求值内核**：EVERYONE/GROUP 叠加、个人行 `NONE` 强制封禁、封禁子树传播、向上继承、OPS 区仅接受 ADMIN 来源——规则集中、注释清晰、缓存键带 server 前缀避免 LPAR 串味。
-2. **双数据源路由**：`contextvars` + `run_with` 的显式上下文恢复，切换逻辑只有一处；缓存键统一走 `server_cache_key`。
+2. **双数据源路由**：`contextvars` + `run_with` 的显式上下文恢复，路由逻辑只有一处；缓存键统一走 `server_cache_key`。
 3. **认证边界处理**：`parse_access` 失败一律降级匿名而非抛错；强制下线走版本号（跨节点）；refresh 轮换 + jti 黑名单；登录限流区分"请求数/失败数"两档，避免 NAT 下的互相伤害，并在 `forwarded-header` 模式强制要求可信代理（防伪造）。
 4. **审批事务化**：`approve_request_and_upsert_grant` 把授权 upsert 与状态更新合并，并用 `WHERE STATUS='PENDING'` 兜住并发，`rowcount=0` 抛错回滚——这是上一轮审查后最扎实的修复。
 5. **授权 upsert 三态**：`INSERTED/UPDATED/UNCHANGED` + REVOKED 行复用，消除唯一键冲突与"白计数"。
 6. **前端登录态唯一来源**：启动时先 `fetchMenus()` 再挂载、绝不从 localStorage 推断登录态；路由守卫 fail-closed；`refreshPromise` 单飞防刷新风暴；401 区分"匿名访问"与"会话过期"。
-7. **LPAR 切换回滚**：先暂存旧状态，拉菜单失败即回滚并重取旧菜单，交互不中断。
-8. **输入清洗纵深**：后端白名单 HTML 清洗 + 前端 DOMPurify 二次清洗；`useTablePage` 对 URL query 做白名单、标量收敛与长度截断（防 `?a[]=1` 与超长 URL）。
-9. **参数化 SQL 与统一异常信封**：无一处字符串拼 SQL；错误码文案支持热加载；HTTP 状态与业务码映射与 Java 侧一致。
+7. **输入清洗纵深**：后端白名单 HTML 清洗 + 前端 DOMPurify 二次清洗；`useTablePage` 对 URL query 做白名单、标量收敛与长度截断（防 `?a[]=1` 与超长 URL）。
+8. **参数化 SQL 与统一异常信封**：无一处字符串拼 SQL；错误码文案支持热加载；HTTP 状态与业务码映射与 Java 侧一致。
 
 ---
 
@@ -335,7 +332,7 @@
 | 6 | H6 导入与 SSE 去阻塞 | 单次导入就能拖垮整站 |
 | 7 | M2/M3/M4/M7/M8 | 审批幂等与审批人语义、导入错误收集、批量授权事务 |
 | 8 | M1/M5/M13 | 后台清理、体积上限、生命周期收尾 |
-| 9 | L1/L3/L4/L10/L14 | 清理死代码、抽公共工具、降噪 |
+| 9 | L1/L3/L4/L10/L13 | 清理死代码、抽公共工具、降噪 |
 | 10 | 多实例方案（Redis 或显式单 worker） | 上线前必须做出的架构决策 |
 
 ---
@@ -406,8 +403,7 @@
 | L10 | `useTablePage` 默认 `size=20`，审计页 50 |
 | L11 | 访问标签最多保留 12 条 |
 | L12 | `Orders.loadStats` 改用 `unwrap()` |
-| L13 | 切换 LPAR 时吊销旧 refreshToken |
-| L14 | i18n 检查纳入 `showError/showWarning` 的 fallbackKey，并排除动态 `menu.*` |
+| L13 | i18n 检查纳入 `showError/showWarning` 的 fallbackKey，并排除动态 `menu.*` |
 | A3 | 新增 `core/timeutil.py` 与 `DISPLAY_TIMEZONE`（默认 Asia/Shanghai）：库内 UTC、出口与审计/授权时间入参按展示时区转换 |
 | A4 | 新增安全响应头中间件（nosniff / DENY / Referrer-Policy / Permissions-Policy / API `no-store`）；CSP 需由静态站点下发，已在代码注释中给出建议值 |
 | A6 | 启动自检：控制库与默认业务库连通性、必需表缺失告警；新增 `/actuator/health/readiness` 就绪探针 |
