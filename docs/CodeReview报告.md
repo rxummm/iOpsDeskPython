@@ -21,17 +21,9 @@
 
 ### 中（建议近期处理）
 
-#### M1. 权限申请缺少"待审批去重"
-`app/api/v1/access.py` 的 `submit_request` 仅检查 `recent_decided`（7 天内是否已被决定 APPROVED/REJECTED），**未检查是否已存在 PENDING 状态的同 (user, menu) 申请**。用户可对同一菜单重复提交多条 PENDING 申请，审批收件箱出现重复待办，亦可能造成后续审批竞态。
-
-建议：提交前增加一个查询，若已存在 `STATUS='PENDING'` 的同键申请，提示"已有待审批申请"或直接复用原申请 ID。
-
-#### M2. 审批"授权写入"与"申请状态更新"非同一事务
-`approve_request` 先执行 `upsert_grant`（独立连接/事务），再执行 `decide_request`。若并发下另一审批人先完成决策，后到者的 `decide_request` 因 `STATUS != 'PENDING'` 更新 0 行而抛异常，但**前一步授权已写入/激活**，出现"申请状态未批，但权限已生效"的窗口。
-
-建议二选一：
-1. 将 `upsert_grant` 与 `decide_request` 放入同一事务；
-2. 先 `decide_request` 成功后再 `upsert_grant`（失败则回滚或提示）。
+#### M1/M2. 已修复
+- M1：`repo.insert_request` 使用原子 `INSERT ... WHERE NOT EXISTS` 去重同 (user, menu) 的 PENDING 申请，`submit_request` 在返回 None 时提示"已有待审批的申请"。
+- M2：`repo.approve_request_and_upsert_grant` 将授权 upsert 与申请状态更新放在同一事务，并发处理时整体回滚。
 
 ### 低（可选优化）
 
@@ -72,10 +64,8 @@
 
 ## 四、建议的后续改进顺序
 
-1. M1（申请去重）——改动小、收益直接，避免审批收件箱堆积。
-2. M2（审批事务化）——消除授权/状态不一致窗口。
-3. L2（授权键统一大写）——一次小重构，消除对 MySQL collation 的隐式依赖。
-4. L3/L4/L5 视迭代节奏酌情处理。
+1. L2（授权键统一大写）——一次小重构，消除对数据库 collation 的隐式依赖。
+2. L3/L4/L5 视迭代节奏酌情处理。
 
 ## 五、结论
 

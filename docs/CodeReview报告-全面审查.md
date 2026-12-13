@@ -47,8 +47,8 @@
 | H4 | 高 | access | 通知写入在审批事务之外 | 已提交的审批因通知失败返回 500；重试造成重复授权/重复通知 |
 | H5 | 高 | admin | 菜单 CRUD 后不清理 `MENUS_CACHE` / `EFFECTIVE_ACCESS_CACHE` | 删菜单后最长 5 分钟仍可调用其接口；新菜单/权限最长 5 分钟不生效 |
 | H6 | 高 | orders / notifications | `async def` 中执行同步阻塞操作 | Excel 导入期间整站请求被阻塞；SSE 连接多时事件循环抖动 |
-| M1 | 中 | token_revocation | `cleanup_expired` 从未被调用 | `REVOKED_TOKEN` 表无界增长，与注释承诺不符 |
-| M2 | 中 | access | 重复申请校验非原子（无唯一约束/锁） | 并发下仍可产生多条 PENDING |
+| M1 | 中 | token_revocation | `REVOKED_TOKEN` 清理 | ✅ 已修复：后台线程定期 `cleanup_expired()` |
+| M2 | 中 | access | 重复申请校验 | ✅ 已修复：原子 `INSERT ... WHERE NOT EXISTS` |
 | M3 | 中 | access | 审批人判定未实现"GROUP 优先、ZONE/ALL 仅兜底" | 兜底审批人可越位处理本应由归属组审批的申请 |
 | M4 | 中 | orders | 导入单行状态非法直接抛 400 | 与"全量预校验 + 错误行清单"设计不一致，一次只暴露一行错误 |
 | M5 | 中 | orders | 导入/导出无体积与行数上限 | 大文件全量入内存；导出无 LIMIT 可打满内存/连接 |
@@ -129,7 +129,7 @@
 
 **影响**：
 - 通知表所在 LPAR 库瞬时不可用 / 表结构异常时，审批已提交却返回 500，前端提示失败，用户重试 → 第二次进入"该申请已处理"分支，体验与数据观感错乱；
-- `insert_request` 同理：申请已创建，接口却报错，用户重复提交，再叠加 M2 的非原子校验，容易堆出多条 PENDING；
+- `insert_request` 同理：申请已创建，接口却报错，用户重复提交；当前已改为原子插入去重 PENDING；
 - 反向也成立：通知已写入并触发 SSE，但后续审计写失败（虽有 try）时提示与事实不一致。
 
 **建议**：通知落库改为"尽力而为"——`try/except` 记录日志后不改变主流程返回值；或把通知写入并入同一事务（需要同一数据源连接，收益更彻底）。同时在 `insert_request` 中采用同样策略。
@@ -169,13 +169,9 @@
 
 ## 四、中危问题
 
-### M1. `REVOKED_TOKEN` 永不清扫
-`TokenRevocationService.cleanup_expired()` 只有定义，全项目无调用点（已全库搜索确认），`main.py` 也没有调度。文件头注释写着"条目按令牌自身过期时间清理，避免无界增长"，与实际行为不符。登出/刷新轮换频繁时该表会持续增长。
-**建议**：复用现有的后台线程模式，在 `_start_grant_expire_cleanup` 中顺带按天调用 `cleanup_expired()`；或加一条启动时的清理。
-
-### M2. 重复申请校验非原子
-`submit_request` 先 `has_pending_request()` 再 `insert_request()`，两步之间无锁、无唯一约束。并发双击/多标签页仍可产生多条 PENDING（这正是上一版审查 M1 想解决的问题，当前只做到"查询去重"）。
-**建议**：对 `(USERNAME, MENU_KEY, STATUS)` 无法直接建唯一索引时可改用"插入前 `SELECT ... FOR UPDATE`"或应用层幂等键；至少在前端提交按钮上加 loading 防抖。
+### M1/M2. 已修复
+- M1：`main.py` 已启动 `_start_revoked_token_cleanup` 后台线程，定期调用 `TokenRevocationService.cleanup_expired()`。
+- M2：`repo.insert_request` 使用原子 `INSERT ... WHERE NOT EXISTS` 去重 PENDING 申请，避免并发产生多条待审批。
 
 ### M3. 审批人判定与设计契约不一致
 `access.py::_is_approver_for` 和 `access_data.py::page_pending_for_approver` 的 SQL 语义是"GROUP / ZONE / ALL 任一命中即可"。而 `CONFIRMED_CONTRACT.md` §8 明确要求"APPROVER 只落 primary 归属组审批人，找不到时才落到 ZONE/ALL 兜底审批人"。当前实现让全局兜底审批人可以处理所有申请，归属组审批人的优先权形同虚设；同时 `_is_approver_for` 与收件箱查询是两套独立 SQL，逻辑重复、容易再次跑偏。
@@ -274,7 +270,7 @@
 | PDF 导出 | `export_pdf` | ❌ 依赖缺失（H1） |
 | 权限键统一大写 | `_grant_base` / `access_data` | ✅ 已修复（上一版 L2 已落实） |
 | 审批事务化 | `approve_request_and_upsert_grant` | ✅ 已修复（上一版 M2 已落实） |
-| 待审批去重 | `has_pending_request` | ⚠️ 部分修复，非原子（M2） |
+| 待审批去重 | `insert_request` | ✅ 已修复：原子插入去重 PENDING |
 
 ---
 
@@ -330,8 +326,8 @@
 | 4 | H5 菜单写操作统一失效缓存 | 安全（权限收紧延迟）+ 运维体验 |
 | 5 | H4 通知写入改为尽力而为 | 消除"已成功却报错/重复提交" |
 | 6 | H6 导入与 SSE 去阻塞 | 单次导入就能拖垮整站 |
-| 7 | M2/M3/M4/M7/M8 | 审批幂等与审批人语义、导入错误收集、批量授权事务 |
-| 8 | M1/M5/M13 | 后台清理、体积上限、生命周期收尾 |
+| 7 | M3/M4/M7/M8 | 审批人语义、导入错误收集、批量授权事务 |
+| 8 | M5/M13 | 体积上限、生命周期收尾 |
 | 9 | L1/L3/L4/L10/L13 | 清理死代码、抽公共工具、降噪 |
 | 10 | 多实例方案（Redis 或显式单 worker） | 上线前必须做出的架构决策 |
 
@@ -339,7 +335,7 @@
 
 ## 十二、本次审查未覆盖
 
-- **数据库 schema 与索引**：未获取建表脚本，无法评估 `access_grant(SUBJECT_TYPE, SUBJECT_ID, MENU_KEY)` 唯一约束、通知表按 `USERNAME+READ_FLAG` 的索引、审计表按 `CREATE_TIME` 的索引是否合理。M2 的"加唯一约束"建议需先确认现有索引。
+- **数据库 schema 与索引**：未获取建表脚本，无法评估 `access_grant(SUBJECT_TYPE, SUBJECT_ID, MENU_KEY)` 唯一约束、通知表按 `USERNAME+READ_FLAG` 的索引、审计表按 `CREATE_TIME` 的索引是否合理。
 - **运行时行为验证**：未启动服务、未登录、未在浏览器中点击页面、未做接口联调与并发压测；所有结论均来自静态阅读 + 现有单元测试。
 - **真实 AS400 模式**：`fake_mode=false` 分支（JTOpen、DB2 方言、`QSYS2` 查询）当前只有占位实现，未评审其可行性。
 - **依赖安全与许可证**：未做 `pip-audit` / `npm audit`，未核对许可证兼容性。
