@@ -19,17 +19,16 @@ logger = logging.getLogger(__name__)
 
 
 def _check_dependencies() -> tuple[bool, dict]:
-    from sqlalchemy import text
-
     from app.db.as400_servers import get_as400_servers
     from app.db.engines import get_business_engine, get_control_engine
+    from app.db.sql import text
 
     ok = True
     detail: dict[str, str] = {}
 
     try:
         with get_control_engine().connect() as conn:
-            conn.execute(text("SELECT 1"))
+            conn.execute(text("SELECT 1 FROM SYSIBM.SYSDUMMY1"))
         detail["control"] = "UP"
     except Exception as exc:
         ok = False
@@ -38,9 +37,8 @@ def _check_dependencies() -> tuple[bool, dict]:
 
     try:
         servers = get_as400_servers()
-        database = servers.database_of(servers.get_default_server())
-        with get_business_engine(database).connect() as conn:
-            conn.execute(text("SELECT 1"))
+        with get_business_engine(servers.get_default_server()).connect() as conn:
+            conn.execute(text("SELECT 1 FROM SYSIBM.SYSDUMMY1"))
         detail["business"] = "UP"
     except Exception as exc:
         ok = False

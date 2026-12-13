@@ -1,13 +1,11 @@
-"""业务数据源访问（对齐 RoutingDataSource + businessJdbcTemplate）。
+"""业务数据源访问：按当前 LPAR 路由到该机本机 Db2 库。
 
-根据当前 ServerContextHolder 选中的 LPAR 路由到对应业务库；
-fake-mode=true 时业务库 = 本机 MySQL 的 LPAR 库，否则为外部 AS400 JDBC。
+数据全部来自 IBM i，不存在 MySQL 或其他模拟库分支。
 """
 
 from contextlib import contextmanager
 from typing import Iterator
 
-from app.core.config import get_settings
 from app.db.as400_servers import get_as400_servers
 from app.db.engines import get_business_engine
 from app.db.server_context import get_server
@@ -15,25 +13,13 @@ from app.db.server_context import get_server
 
 def current_engine():
     """当前上下文的路由引擎。无上下文用默认 server 的库。"""
-    settings = get_settings()
-    if not settings.fake_mode:
-        raise RuntimeError("真实 AS400 模式尚未实现，当前仅支持 fake-mode=true")
     servers = get_as400_servers()
     selected = get_server() or servers.get_default_server()
-    database = servers.database_of(selected)
-    return get_business_engine(database)
+    return get_business_engine(selected)
 
 
 @contextmanager
 def current_business_conn() -> Iterator:
-    """当前业务库的连接上下文管理器，自动提交/回滚与关闭。"""
-    engine = current_engine()
-    conn = engine.connect()
-    try:
+    """当前业务库的连接上下文管理器，自动提交/回滚与归还连接。"""
+    with current_engine().connect() as conn:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()

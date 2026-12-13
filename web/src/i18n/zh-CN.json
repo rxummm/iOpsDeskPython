@@ -105,10 +105,10 @@
     "perfLoadFailed": "加载性能监控失败",
     "msgLoadFailed": "加载消息队列失败",
     "sysLoadFailed": "加载系统状态失败",
-    "jobHint": "当前数据来自 MySQL 模拟表；切换到其他 AS400 服务器后会加载对应服务器的数据。后续将改为读取 QSYS2 作业表。",
-    "perfHint": "当前为 MySQL 模拟指标；后续改为采集 AS400 系统指标（QSYS2.SYSTEM_STATUS 等）。",
-    "msgHint": "当前为 MySQL 模拟消息队列；后续改为读取 AS400 消息队列（QSYS2.MESSAGE_QUEUE_INFO 等）。",
-    "sysHint": "当前为 MySQL 模拟系统状态；后续改为读取 AS400 系统状态表并检查 HTTP 健康探针。",
+    "jobHint": "数据来自当前 LPAR 库的 MONITOR_JOB 采样表；切换 AS400 服务器会加载对应服务器的数据。",
+    "perfHint": "指标来自当前 LPAR 库的 MONITOR_PERF 采样表；后续可改为直接采集 QSYS2 系统指标。",
+    "msgHint": "消息队列来自当前 LPAR 库的 MONITOR_MSG 采样表；后续可改为直接读取 QSYS2.MESSAGE_QUEUE_INFO。",
+    "sysHint": "系统状态来自当前 LPAR 库的 MONITOR_SYS 采样表，并可配合 HTTP 健康探针。",
     "col": {
       "server": "服务器",
       "jobName": "作业名",
@@ -327,7 +327,7 @@
   },
   "home": {
     "welcomeTitle": "欢迎使用 iOpsDesk",
-    "welcomeDesc": "iOpsDesk 是订单、库存与 AS400 运维的管理演示系统。当前阶段使用 MySQL 模拟 4 台 AS400 服务器，无需 IBM i 环境即可体验完整流程。",
+    "welcomeDesc": "iOpsDesk 是订单、库存与 IBM i 运维的管理系统。用 IBM i 简名和口令登录，数据来自各 LPAR 的 Db2 for i 库。",
     "enterWorkbench": "进入工作台",
     "publicLinks": "公共入口",
     "help": "使用帮助",

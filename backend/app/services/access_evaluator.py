@@ -93,7 +93,7 @@ class AccessEvaluator:
         return self.evaluate(username, groups).level(menu_key)
 
     def is_admin(self, username: Optional[str]) -> bool:
-        """管理员 = 拥有 (USER, 本人, '*') 且 SOURCE=ADMIN 的 USE 通配。"""
+        """管理员 = 拥有 (USER, 本人, '*') 且 GRANT_SOURCE=ADMIN 的 USE 通配。"""
         user = upper(username)
         if user is None:
             return False

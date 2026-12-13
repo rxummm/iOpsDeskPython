@@ -10,8 +10,7 @@ def main() -> None:
 
     settings = get_settings()
     logging.getLogger("uvicorn.error").info(
-        "iOpsDesk backend 启动配置: fake_mode=%s host=%s port=%s",
-        settings.fake_mode,
+        "iOpsDesk backend 启动配置: host=%s port=%s",
         settings.app_host,
         settings.app_port,
     )

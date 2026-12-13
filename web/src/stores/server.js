@@ -11,7 +11,6 @@ export const useServerStore = defineStore('server', {
     // 能否真正进入由切换时「目标机用户是否存在且启用」决定。
     servers: [],
     allServers: [],
-    fakeMode: true,
     canSwitch: false,
     loading: false,
   }),
@@ -28,7 +27,6 @@ export const useServerStore = defineStore('server', {
       this.allServers = Array.isArray(data.servers) ? [...data.servers] : this.allServers
       const selectable = data.switchable ?? data.servers
       this.servers = Array.isArray(selectable) ? [...selectable] : this.servers
-      this.fakeMode = Boolean(data.fakeMode)
       this.canSwitch = Boolean(data.canSwitch)
       return data
     },
@@ -40,7 +38,6 @@ export const useServerStore = defineStore('server', {
       this.loginServer = data.current || this.loginServer
       this.allServers = Array.isArray(data.servers) ? [...data.servers] : []
       this.servers = [...this.allServers]
-      this.fakeMode = Boolean(data.fakeMode)
       this.canSwitch = false
       return data
     },
@@ -58,7 +55,6 @@ export const useServerStore = defineStore('server', {
         loginServer: this.loginServer,
         servers: [...this.servers],
         allServers: [...this.allServers],
-        fakeMode: this.fakeMode,
         canSwitch: this.canSwitch,
       }
       try {

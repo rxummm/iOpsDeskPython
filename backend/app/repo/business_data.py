@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import bindparam, text
-
+from app.db.sql import bindparam, text
 from app.repo.business import current_business_conn
 
 
@@ -43,7 +42,7 @@ def _to_order(row) -> OrderRow:
     )
 
 
-_ORDER_COLS = "ORDER_ID, CUSTOMER_NAME, AMOUNT, STATUS, REMARK_HTML, VERSION, CREATE_TIME, UPDATE_TIME"
+_ORDER_COLS = "ORDER_ID, CUSTOMER_NAME, AMOUNT, STATUS, REMARK_HTML, ROW_VERSION, CREATE_TIME, UPDATE_TIME"
 
 
 def count_orders(customer_name: Optional[str] = None, status: Optional[str] = None) -> int:
@@ -60,7 +59,7 @@ def query_orders(page: int, size: int, customer_name: Optional[str] = None,
     params["offset"] = (page - 1) * size
     sql = (
         f"SELECT {_ORDER_COLS} FROM orders {where} "
-        "ORDER BY ORDER_ID DESC LIMIT :limit OFFSET :offset"
+        "ORDER BY ORDER_ID DESC OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
     )
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
@@ -75,7 +74,7 @@ def query_orders_for_export(customer_name: Optional[str] = None,
     if limit:
         # 导出必须有上限（M5）：否则全表入内存，数据量一大就会打满进程
         params["limit"] = int(limit)
-        sql += " LIMIT :limit"
+        sql += " FETCH FIRST :limit ROWS ONLY"
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
     return [_to_order(r) for r in rows]
@@ -85,8 +84,9 @@ def _order_where(customer_name: Optional[str], status: Optional[str]):
     clauses = []
     params: dict = {}
     if customer_name and customer_name.strip():
-        clauses.append("CUSTOMER_NAME LIKE :cn")
-        params["cn"] = f"%{customer_name.strip()}%"
+        # Db2 的 LIKE 区分大小写；包上 UPPER 保持与原先一致的模糊搜索体验
+        clauses.append("UPPER(CUSTOMER_NAME) LIKE :cn")
+        params["cn"] = f"%{customer_name.strip().upper()}%"
     if status and status.strip():
         clauses.append("STATUS = :status")
         params["status"] = status.strip().upper()
@@ -108,7 +108,7 @@ def find_order(order_id: int) -> Optional[OrderRow]:
 def insert_order(customer_name: str, amount, status: str, remark_html: Optional[str]) -> OrderRow:
     now = _now()
     sql = (
-        "INSERT INTO orders (CUSTOMER_NAME, AMOUNT, STATUS, REMARK_HTML, VERSION, CREATE_TIME, UPDATE_TIME) "
+        "INSERT INTO orders (CUSTOMER_NAME, AMOUNT, STATUS, REMARK_HTML, ROW_VERSION, CREATE_TIME, UPDATE_TIME) "
         "VALUES (:cn, :amount, :status, :remark, 1, :now, :now)"
     )
     with current_business_conn() as conn:
@@ -129,8 +129,8 @@ def update_order(order_id: int, customer_name: str, amount, status: str,
     now = _now()
     sql = (
         "UPDATE orders SET CUSTOMER_NAME = :cn, AMOUNT = :amount, STATUS = :status, "
-        "REMARK_HTML = :remark, VERSION = VERSION + 1, UPDATE_TIME = :now "
-        "WHERE ORDER_ID = :id AND VERSION = :version"
+        "REMARK_HTML = :remark, ROW_VERSION = ROW_VERSION + 1, UPDATE_TIME = :now "
+        "WHERE ORDER_ID = :id AND ROW_VERSION = :version"
     )
     with current_business_conn() as conn:
         result = conn.execute(
@@ -206,8 +206,8 @@ def _to_inventory(row) -> InventoryRow:
 
 
 _INV_COLS = (
-    "INVENTORY_ID, ITEM_NO, ITEM_NAME, WAREHOUSE, LOCATION_CODE, QTY, UNIT, "
-    "SAFETY_QTY, STATUS, VERSION, CREATE_TIME, UPDATE_TIME"
+    "INVENTORY_ID, ITEM_NO, ITEM_NAME, WAREHOUSE, LOCATION_CODE, QTY, UNIT_NAME, "
+    "SAFETY_QTY, STATUS, ROW_VERSION, CREATE_TIME, UPDATE_TIME"
 )
 
 
@@ -215,8 +215,8 @@ def _inventory_where(item_no, warehouse, status):
     clauses = []
     params: dict = {}
     if item_no and item_no.strip():
-        clauses.append("ITEM_NO LIKE :item_no")
-        params["item_no"] = f"%{item_no.strip()}%"
+        clauses.append("UPPER(ITEM_NO) LIKE :item_no")
+        params["item_no"] = f"%{item_no.strip().upper()}%"
     if warehouse and warehouse.strip():
         clauses.append("WAREHOUSE = :warehouse")
         params["warehouse"] = warehouse.strip().upper()
@@ -239,7 +239,7 @@ def query_inventory(page, size, item_no=None, warehouse=None, status=None) -> li
     params["offset"] = (page - 1) * size
     sql = (
         f"SELECT {_INV_COLS} FROM inventory {where} "
-        "ORDER BY INVENTORY_ID DESC LIMIT :limit OFFSET :offset"
+        "ORDER BY INVENTORY_ID DESC OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
     )
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
@@ -261,8 +261,8 @@ def insert_inventory(item_no: str, item_name: str, warehouse: str, location_code
                      qty, unit: Optional[str], safety_qty, status: str) -> InventoryRow:
     now = _now()
     sql = (
-        "INSERT INTO inventory (ITEM_NO, ITEM_NAME, WAREHOUSE, LOCATION_CODE, QTY, UNIT, "
-        "SAFETY_QTY, STATUS, VERSION, CREATE_TIME, UPDATE_TIME) "
+        "INSERT INTO inventory (ITEM_NO, ITEM_NAME, WAREHOUSE, LOCATION_CODE, QTY, UNIT_NAME, "
+        "SAFETY_QTY, STATUS, ROW_VERSION, CREATE_TIME, UPDATE_TIME) "
         "VALUES (:item_no, :item_name, :warehouse, :location_code, :qty, :unit, :safety_qty, "
         ":status, 1, :now, :now)"
     )
@@ -294,9 +294,9 @@ def update_inventory(inventory_id: int, item_no: str, item_name: str, warehouse:
     now = _now()
     sql = (
         "UPDATE inventory SET ITEM_NO = :item_no, ITEM_NAME = :item_name, WAREHOUSE = :warehouse, "
-        "LOCATION_CODE = :location_code, QTY = :qty, UNIT = :unit, SAFETY_QTY = :safety_qty, "
-        "STATUS = :status, VERSION = VERSION + 1, UPDATE_TIME = :now "
-        "WHERE INVENTORY_ID = :id AND VERSION = :version"
+        "LOCATION_CODE = :location_code, QTY = :qty, UNIT_NAME = :unit, SAFETY_QTY = :safety_qty, "
+        "STATUS = :status, ROW_VERSION = ROW_VERSION + 1, UPDATE_TIME = :now "
+        "WHERE INVENTORY_ID = :id AND ROW_VERSION = :version"
     )
     with current_business_conn() as conn:
         result = conn.execute(
@@ -355,7 +355,7 @@ def _to_location(row) -> LocationRow:
     )
 
 
-_LOC_COLS = "LOCATION_ID, WAREHOUSE, LOCATION_CODE, LOCATION_NAME, CAPACITY, USED_QTY, STATUS, VERSION, CREATE_TIME, UPDATE_TIME"
+_LOC_COLS = "LOCATION_ID, WAREHOUSE, LOCATION_CODE, LOCATION_NAME, CAPACITY, USED_QTY, STATUS, ROW_VERSION, CREATE_TIME, UPDATE_TIME"
 
 
 def _location_where(warehouse, status):
@@ -383,7 +383,7 @@ def query_locations(page, size, warehouse=None, status=None) -> list[LocationRow
     params["offset"] = (page - 1) * size
     sql = (
         f"SELECT {_LOC_COLS} FROM stock_location {where} "
-        "ORDER BY LOCATION_ID DESC LIMIT :limit OFFSET :offset"
+        "ORDER BY LOCATION_ID DESC OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
     )
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
@@ -406,7 +406,7 @@ def insert_location(warehouse: str, location_code: str, location_name: Optional[
     now = _now()
     sql = (
         "INSERT INTO stock_location (WAREHOUSE, LOCATION_CODE, LOCATION_NAME, CAPACITY, "
-        "USED_QTY, STATUS, VERSION, CREATE_TIME, UPDATE_TIME) "
+        "USED_QTY, STATUS, ROW_VERSION, CREATE_TIME, UPDATE_TIME) "
         "VALUES (:warehouse, :location_code, :location_name, :capacity, :used_qty, :status, 1, :now, :now)"
     )
     with current_business_conn() as conn:
@@ -435,8 +435,8 @@ def update_location(location_id: int, warehouse: str, location_code: str, locati
     sql = (
         "UPDATE stock_location SET WAREHOUSE = :warehouse, LOCATION_CODE = :location_code, "
         "LOCATION_NAME = :location_name, CAPACITY = :capacity, USED_QTY = :used_qty, "
-        "STATUS = :status, VERSION = VERSION + 1, UPDATE_TIME = :now "
-        "WHERE LOCATION_ID = :id AND VERSION = :version"
+        "STATUS = :status, ROW_VERSION = ROW_VERSION + 1, UPDATE_TIME = :now "
+        "WHERE LOCATION_ID = :id AND ROW_VERSION = :version"
     )
     with current_business_conn() as conn:
         result = conn.execute(
@@ -485,15 +485,15 @@ def _monitor_records(sql: str, fields: tuple[str, ...]) -> list[dict]:
 def query_monitor_jobs() -> list[dict]:
     sql = (
         "SELECT JOB_ID, SERVER_NAME, JOB_NAME, JOB_STATUS, ELAPSED_SECONDS, CPU_PERCENT, CREATE_TIME "
-        "FROM monitor_job ORDER BY CREATE_TIME DESC, JOB_ID DESC LIMIT 200"
+        "FROM monitor_job ORDER BY CREATE_TIME DESC, JOB_ID DESC FETCH FIRST 200 ROWS ONLY"
     )
     return _monitor_records(sql, MONITOR_JOB_FIELDS)
 
 
 def query_monitor_performance() -> list[dict]:
     sql = (
-        "SELECT PERF_ID, SERVER_NAME, METRIC_NAME, METRIC_VALUE, UNIT, SAMPLE_TIME "
-        "FROM monitor_perf ORDER BY SAMPLE_TIME DESC, PERF_ID DESC LIMIT 200"
+        "SELECT PERF_ID, SERVER_NAME, METRIC_NAME, METRIC_VALUE, METRIC_UNIT, SAMPLE_TIME "
+        "FROM monitor_perf ORDER BY SAMPLE_TIME DESC, PERF_ID DESC FETCH FIRST 200 ROWS ONLY"
     )
     return _monitor_records(sql, MONITOR_PERF_FIELDS)
 
@@ -501,7 +501,7 @@ def query_monitor_performance() -> list[dict]:
 def query_monitor_messages() -> list[dict]:
     sql = (
         "SELECT MSG_ID, SERVER_NAME, QUEUE_NAME, MSG_COUNT, OLDEST_MSG_MINUTES, STATUS, CREATE_TIME "
-        "FROM monitor_msg ORDER BY CREATE_TIME DESC, MSG_ID DESC LIMIT 200"
+        "FROM monitor_msg ORDER BY CREATE_TIME DESC, MSG_ID DESC FETCH FIRST 200 ROWS ONLY"
     )
     return _monitor_records(sql, MONITOR_MSG_FIELDS)
 
@@ -509,7 +509,7 @@ def query_monitor_messages() -> list[dict]:
 def query_monitor_system() -> list[dict]:
     sql = (
         "SELECT SYS_ID, SERVER_NAME, SYS_STATUS, ACTIVE_JOBS, DISK_USED_PERCENT, MEM_USED_PERCENT, COLLECT_TIME "
-        "FROM monitor_sys ORDER BY COLLECT_TIME DESC, SYS_ID DESC LIMIT 200"
+        "FROM monitor_sys ORDER BY COLLECT_TIME DESC, SYS_ID DESC FETCH FIRST 200 ROWS ONLY"
     )
     return _monitor_records(sql, MONITOR_SYS_FIELDS)
 
@@ -541,7 +541,7 @@ def _to_notification(row) -> NotificationRow:
     )
 
 
-_NTF_COLS = "ID, USERNAME, TITLE, CONTENT, TYPE, READ_FLAG, CREATE_TIME, LINK"
+_NTF_COLS = "ID, USERNAME, TITLE, CONTENT, NOTIFY_TYPE, READ_FLAG, CREATE_TIME, LINK"
 
 
 def count_notifications(username: str, unread_only: bool = False) -> int:
@@ -555,7 +555,7 @@ def count_notifications(username: str, unread_only: bool = False) -> int:
 def query_notifications(username: str, page: int, size: int) -> list[NotificationRow]:
     sql = (
         f"SELECT {_NTF_COLS} FROM notification WHERE UPPER(USERNAME) = :username "
-        "ORDER BY CREATE_TIME DESC, ID DESC LIMIT :limit OFFSET :offset"
+        "ORDER BY CREATE_TIME DESC, ID DESC OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
     )
     with current_business_conn() as conn:
         rows = conn.execute(
@@ -618,38 +618,26 @@ def mark_notifications_read_by_ids(username: str, ids: list[int]) -> int:
 
 
 def user_enabled(username: str) -> bool:
-    """当前 LPAR 业务库中该账号是否存在且启用（与登录校验同源）。
+    """当前 LPAR 上该简名是否存在且启用（数据来自该机的 QSYS2.USER_INFO）。
 
     告警投递前用它判断「接收人是否在这台 LPAR 有账号」，避免写进没人能看到的库。
     """
     name = (username or "").strip().upper()
     if not name:
         return False
-    if _fake_mode():
-        sql = "SELECT COUNT(*) FROM FAKE_USER WHERE UPPER(USERNAME) = :username AND ENABLED = 1"
-    else:
-        sql = ("SELECT COUNT(*) FROM QSYS2.USER_INFO "
-               "WHERE UPPER(AUTHORIZATION_NAME) = :username AND STATUS = '*ENABLED'")
+    sql = ("SELECT COUNT(*) FROM QSYS2.USER_INFO "
+           "WHERE UPPER(AUTHORIZATION_NAME) = :username AND STATUS = '*ENABLED'")
     with current_business_conn() as conn:
         return int(conn.execute(text(sql), {"username": name}).scalar() or 0) > 0
 
 
 def enabled_usernames() -> list[str]:
-    """当前 LPAR 业务库的全部启用账号（告警兜底接收人用）。"""
-    if _fake_mode():
-        sql = "SELECT USERNAME FROM FAKE_USER WHERE ENABLED = 1 ORDER BY USERNAME"
-    else:
-        sql = ("SELECT AUTHORIZATION_NAME FROM QSYS2.USER_INFO "
-               "WHERE STATUS = '*ENABLED' ORDER BY AUTHORIZATION_NAME")
+    """当前 LPAR 的全部启用简名（告警兜底接收人用）。"""
+    sql = ("SELECT AUTHORIZATION_NAME FROM QSYS2.USER_INFO "
+           "WHERE STATUS = '*ENABLED' ORDER BY AUTHORIZATION_NAME")
     with current_business_conn() as conn:
         rows = conn.execute(text(sql)).fetchall()
     return [str(r[0]).strip().upper() for r in rows if r[0] and str(r[0]).strip()]
-
-
-def _fake_mode() -> bool:
-    from app.core.config import get_settings
-
-    return bool(get_settings().fake_mode)
 
 
 def insert_notification(username: str, title: str, content: Optional[str],
@@ -661,7 +649,7 @@ def insert_notification(username: str, title: str, content: Optional[str],
     否则会去唤醒当前上下文那台库的订阅，目标 LPAR 的在线用户收不到即时提醒。
     """
     sql = (
-        "INSERT INTO notification (USERNAME, TITLE, CONTENT, TYPE, READ_FLAG, CREATE_TIME, LINK) "
+        "INSERT INTO notification (USERNAME, TITLE, CONTENT, NOTIFY_TYPE, READ_FLAG, CREATE_TIME, LINK) "
         "VALUES (:username, :title, :content, :type, 0, :now, :link)"
     )
     params = {

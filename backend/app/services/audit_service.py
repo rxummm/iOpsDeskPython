@@ -9,11 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
 from app.core.serde import fmt_datetime
 from app.core.timeutil import parse_display_datetime
 from app.db.engines import get_control_engine
+from app.db.sql import text
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +96,7 @@ class AuditService:
                 conn.execute(
                     text(
                         "INSERT INTO audit_log "
-                        "(TRACE_ID, USERNAME, ACTION, TARGET, SERVER, IP, RESULT, DETAIL, CREATE_TIME) "
+                        "(TRACE_ID, USERNAME, AUDIT_ACTION, TARGET, SERVER, IP, AUDIT_RESULT, DETAIL, CREATE_TIME) "
                         "VALUES (:trace_id, :username, :action, :target, :server, :ip, :result, :detail, :create_time)"
                     ),
                     {
@@ -126,14 +125,14 @@ class AuditService:
             where.append("UPPER(USERNAME) = :username")
             params["username"] = username.upper()
         if action:
-            where.append("ACTION = :action")
+            where.append("AUDIT_ACTION = :action")
             params["action"] = action.upper()
         if server:
             where.append("UPPER(SERVER) = :server")
             params["server"] = server.upper()
         if trace_id:
-            where.append("TRACE_ID LIKE :trace_id")
-            params["trace_id"] = f"%{trace_id.strip()}%"
+            where.append("UPPER(TRACE_ID) LIKE :trace_id")
+            params["trace_id"] = f"%{trace_id.strip().upper()}%"
         if from_time:
             where.append("CREATE_TIME >= :from_time")
             params["from_time"] = _to_utc(from_time)
@@ -143,9 +142,9 @@ class AuditService:
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         count_sql = f"SELECT COUNT(*) FROM audit_log {clause}"
         data_sql = (
-            f"SELECT ID, TRACE_ID, USERNAME, ACTION, TARGET, SERVER, IP, RESULT, DETAIL, CREATE_TIME "
+            f"SELECT ID, TRACE_ID, USERNAME, AUDIT_ACTION, TARGET, SERVER, IP, AUDIT_RESULT, DETAIL, CREATE_TIME "
             f"FROM audit_log {clause} ORDER BY CREATE_TIME DESC, ID DESC "
-            "LIMIT :limit OFFSET :offset"
+            "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
         )
         engine = get_control_engine()
         with engine.connect() as conn:
@@ -181,14 +180,14 @@ class AuditService:
             where.append("UPPER(USERNAME) = :username")
             params["username"] = username.upper()
         if action:
-            where.append("ACTION = :action")
+            where.append("AUDIT_ACTION = :action")
             params["action"] = action.upper()
         if server:
             where.append("UPPER(SERVER) = :server")
             params["server"] = server.upper()
         if trace_id:
-            where.append("TRACE_ID LIKE :trace_id")
-            params["trace_id"] = f"%{trace_id.strip()}%"
+            where.append("UPPER(TRACE_ID) LIKE :trace_id")
+            params["trace_id"] = f"%{trace_id.strip().upper()}%"
         if from_time:
             where.append("CREATE_TIME >= :from_time")
             params["from_time"] = _to_utc(from_time)
@@ -197,13 +196,16 @@ class AuditService:
             params["to_time"] = _to_utc(to_time)
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         data_sql = (
-            f"SELECT ID, TRACE_ID, USERNAME, ACTION, TARGET, SERVER, IP, RESULT, DETAIL, CREATE_TIME "
-            f"FROM audit_log {clause} ORDER BY CREATE_TIME DESC, ID DESC LIMIT :limit"
+            f"SELECT ID, TRACE_ID, USERNAME, AUDIT_ACTION, TARGET, SERVER, IP, AUDIT_RESULT, DETAIL, CREATE_TIME "
+            f"FROM audit_log {clause} ORDER BY CREATE_TIME DESC, ID DESC FETCH FIRST :limit ROWS ONLY"
         )
         engine = get_control_engine()
         with engine.connect() as conn:
-            rows = conn.execute(text(data_sql), params).fetchall()
-        return [dict(row._mapping) for row in rows]
+            cursor = conn.execute(text(data_sql), params)
+            # 导出层按小写键取值（row.get("trace_id") 等），这里统一转小写
+            columns = [str(desc[0]).lower() for desc in (cursor.description or ())]
+            rows = cursor.fetchall()
+        return [dict(zip(columns, row)) for row in rows]
 
     @staticmethod
     def _fmt(value) -> str:

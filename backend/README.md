@@ -1,15 +1,16 @@
 # iOpsDesk Python Backend
 
-AS400 运维平台的后端服务（FastAPI + SQLAlchemy 双数据源）。
+AS400 运维平台的后端服务（FastAPI + Db2 for i）。
 
-- 控制库：固定单例（登录限流、令牌版本、错误码）
-- 业务库：4 台 LPAR 按 `server` 上下文路由（菜单、组、权限、订单等）
+- 控制表：固定放在默认 LPAR 的库里（登录限流、令牌版本、错误码、审计）
+- 业务表：4 台 LPAR 按 `server` 上下文路由到各自本机 Db2 库（菜单、组、权限、订单等）
+- 登录：用户输入 IBM i 简名 + 口令，由目标 LPAR 校验，没有表校验分支
 
 ## 环境要求
 
 - Python >= 3.11
 - [uv](https://github.com/astral-sh/uv)（依赖管理）
-- MySQL 8.x（当前阶段 `FAKE_MODE=true` 用 MySQL 模拟 4 台 AS400 业务库）
+- IBM i 的 Db2 for i + IBM i Access ODBC 驱动（`yum install ibm-iaccess python3-pyodbc`）
 
 ## 快速启动
 
@@ -19,10 +20,9 @@ uv sync
 
 # 2. 准备环境配置
 cp .env.example .env
-#    编辑 .env：填入 MYSQL_* 与 JWT_KEYS（生产必须替换密钥）
+#    编辑 .env：填入 IBMI_DB_USER / IBMI_DB_PASSWORD / AS400_SERVER_HOSTS 与 JWT_KEYS
 
-# 3. 初始化数据库：先建好 4 个业务库与 1 个控制库，
-#    再按仓库 docs/ 下的建表脚本初始化表结构
+# 3. 初始化数据库：每台 LPAR 建库并执行 docs/sql/ibmi-iopsdesk-ddl.sql
 
 # 4. 启动服务
 uv run backend
@@ -38,9 +38,10 @@ uv run backend
 
 | 变量 | 含义 |
 | --- | --- |
-| `FAKE_MODE` | `true` 用 MySQL 伪造 4 台 AS400；`false` 预留真实 AS400 |
-| `MYSQL_*` / `MYSQL_CONTROL_DATABASE` | 控制库连接 |
-| `AS400_SERVER_DATABASES` | 逻辑 server 名到业务库名的映射 |
+| `IBMI_DB_USER` / `IBMI_DB_PASSWORD` | 连库用的 IBM i 简名与口令 |
+| `IBMI_LIBRARY` / `CONTROL_LIBRARY` | 业务表 / 控制表所在的库（默认 `IOPSDESK`） |
+| `AS400_SERVER_HOSTS` | 每台 LPAR 的主机名或 IP |
+| `AS400_SERVER_RDB` | 每台 LPAR 的关系数据库名（`WRKRDBDIRE` 查） |
 | `JWT_KEYS` / `JWT_ACTIVE_KID` | 多密钥轮换池；活动 kid 启动时校验 |
 | `COOKIE_SECURE` | 本地 HTTP 调试必须 `false`，生产 HTTPS 必须 `true` |
 | `CORS_ALLOWED_ORIGINS` | 生产必须显式列出精确 Origin；本地调试可用 `:[*]` 通配端口 |

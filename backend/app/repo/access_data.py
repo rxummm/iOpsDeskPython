@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
 from app.core.timeutil import parse_display_datetime
+from app.db.sql import text
 from app.repo.business import current_business_conn
 
 logger = logging.getLogger(__name__)
@@ -74,14 +73,14 @@ def _approver_match_sql(menu_key_expr: str) -> str:
         "JOIN menu_permission m ON UPPER(m.MENU_KEY) = UPPER(" + menu_key_expr + ") "
         "WHERE a.ENABLED = 1 AND UPPER(a.USERNAME) = :user AND ("
         "  (a.SCOPE_TYPE = 'GROUP' AND UPPER(a.SCOPE_ID) = UPPER(m.OWNER_GROUP))"
-        "  OR (a.SCOPE_TYPE = 'ZONE' AND UPPER(a.SCOPE_ID) = UPPER(m.ZONE) AND NOT EXISTS ("
+        "  OR (a.SCOPE_TYPE = 'ZONE' AND UPPER(a.SCOPE_ID) = UPPER(m.ZONE_CODE) AND NOT EXISTS ("
         "      SELECT 1 FROM access_approver g WHERE g.ENABLED = 1 AND g.SCOPE_TYPE = 'GROUP'"
         "      AND UPPER(g.SCOPE_ID) = UPPER(m.OWNER_GROUP)))"
         "  OR (a.SCOPE_TYPE = 'ALL' AND NOT EXISTS ("
         "      SELECT 1 FROM access_approver g WHERE g.ENABLED = 1 AND g.SCOPE_TYPE = 'GROUP'"
         "      AND UPPER(g.SCOPE_ID) = UPPER(m.OWNER_GROUP)) AND NOT EXISTS ("
         "      SELECT 1 FROM access_approver z WHERE z.ENABLED = 1 AND z.SCOPE_TYPE = 'ZONE'"
-        "      AND UPPER(z.SCOPE_ID) = UPPER(m.ZONE)))))"
+        "      AND UPPER(z.SCOPE_ID) = UPPER(m.ZONE_CODE)))))"
     )
 
 
@@ -89,7 +88,7 @@ def is_approver_for(username: str, menu_key: str) -> bool:
     """当前用户是否为该菜单的合法审批人（含 GROUP→ZONE→ALL 兜底优先级）。"""
     if not username or not menu_key:
         return False
-    sql = "SELECT 1 FROM DUAL WHERE " + _approver_match_sql(":menu_key")
+    sql = "SELECT 1 FROM SYSIBM.SYSDUMMY1 WHERE " + _approver_match_sql(":menu_key")
     with current_business_conn() as conn:
         row = conn.execute(
             text(sql), {"user": username.upper(), "menu_key": menu_key}
@@ -119,7 +118,8 @@ def insert_request(username: str, menu_key: str, reason: str,
     user = (username or "").upper()
     sql = (
         "INSERT INTO access_request (USERNAME, MENU_KEY, REASON, EXPIRE_DAYS, STATUS, CREATE_TIME) "
-        "SELECT :username, :menu_key, :reason, :expire_days, 'PENDING', :now FROM DUAL "
+        "SELECT :username, :menu_key, :reason, :expire_days, 'PENDING', :now "
+        "FROM SYSIBM.SYSDUMMY1 "
         "WHERE NOT EXISTS (SELECT 1 FROM access_request WHERE UPPER(USERNAME) = :username "
         "AND MENU_KEY = :menu_key AND STATUS = 'PENDING')"
     )
@@ -226,7 +226,7 @@ def page_requests(username: Optional[str], status: Optional[str],
     sql = f"SELECT {_REQ_COLS} FROM access_request"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY CREATE_TIME DESC, ID DESC LIMIT :limit OFFSET :offset"
+    sql += " ORDER BY CREATE_TIME DESC, ID DESC OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
     with current_business_conn() as conn:
         rows = conn.execute(text(sql), params).fetchall()
     return [_to_request(r) for r in rows]
@@ -244,7 +244,7 @@ def page_pending_for_approver(approver: str, page: int, size: int) -> tuple[int,
         total = int(conn.execute(text(base.format(cols="COUNT(*)")), params).scalar() or 0)
         rows = conn.execute(
             text(base.format(cols=_REQ_COLS) + " ORDER BY r.CREATE_TIME DESC, r.ID DESC "
-                 "LIMIT :limit OFFSET :offset"),
+                 "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"),
             params,
         ).fetchall()
     return total, [_to_request(r) for r in rows]
@@ -289,11 +289,11 @@ def _to_grant(row) -> AccessGrantRow:
     )
 
 
-_GRANT_COLS = ("ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, SOURCE, STATUS, REASON, "
+_GRANT_COLS = ("ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, GRANT_SOURCE, STATUS, REASON, "
                "REQUESTED_BY, APPROVED_BY, EFFECTIVE_FROM, EXPIRE_AT, CREATE_TIME, UPDATE_TIME")
 
 # 与 _GRANT_COLS 对应（不含 ID/UPDATE_TIME 由 SQL 固定），用于 INSERT
-_GRANT_FIELDS = ("SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, SOURCE, STATUS, REASON, "
+_GRANT_FIELDS = ("SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, GRANT_SOURCE, STATUS, REASON, "
                  "REQUESTED_BY, APPROVED_BY, EFFECTIVE_FROM, EXPIRE_AT, CREATE_TIME, UPDATE_TIME")
 
 
@@ -325,7 +325,8 @@ def _find_grant_on_conn(conn, subject_type: str, subject_id: str, menu_key: str)
     stype = subject_type.upper()
     sid = (subject_id or "").strip().upper()
     sql = (f"SELECT {_GRANT_COLS} FROM access_grant "
-           "WHERE SUBJECT_TYPE = :st AND UPPER(SUBJECT_ID) = :sid AND MENU_KEY = :key LIMIT 1")
+           "WHERE SUBJECT_TYPE = :st AND UPPER(SUBJECT_ID) = :sid AND MENU_KEY = :key "
+           "FETCH FIRST 1 ROWS ONLY")
     rows = conn.execute(text(sql), {"st": stype, "sid": sid, "key": menu_key}).fetchall()
     if not rows:
         return None
@@ -355,7 +356,7 @@ def _upsert_grant_on_conn(conn, base: dict, existing) -> tuple[str, int]:
             and base["status"] == existing.status and base["expire_at"] == existing.expire_at):
         return "UNCHANGED", existing.id
     sql = (
-        "UPDATE access_grant SET CAP = :cap, SOURCE = :source, STATUS = :status, "
+        "UPDATE access_grant SET CAP = :cap, GRANT_SOURCE = :source, STATUS = :status, "
         "REASON = :reason, REQUESTED_BY = :requested_by, APPROVED_BY = :approved_by, "
         "EFFECTIVE_FROM = :now, EXPIRE_AT = :expire_at, UPDATE_TIME = :now "
         "WHERE ID = :id"
@@ -562,10 +563,8 @@ def revoke_expired_grants(now: Optional[datetime] = None) -> int:
     )
     total = 0
     for server in get_as400_servers().servers():
-        database = get_as400_servers().database_of(server)
-        engine = get_business_engine(database)
+        engine = get_business_engine(server)
         with engine.connect() as conn:
             result = conn.execute(text(sql), {"now": now})
-            conn.commit()
             total += result.rowcount or 0
     return total

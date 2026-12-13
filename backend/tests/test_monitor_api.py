@@ -6,7 +6,6 @@ repo 返回 {字段名: 值} 字典（列元组在 business_data 里定义，告
 """
 
 from datetime import datetime
-from types import SimpleNamespace
 
 from app.api.v1.monitor import _format_records, lpar_of
 from app.repo.business_data import (
@@ -48,25 +47,15 @@ def test_none_time_is_preserved_as_none():
     assert result["jobName"] == "JOB1"
 
 
-def test_database_name_is_mapped_back_to_lpar(monkeypatch):
-    import app.api.v1.monitor as monitor_mod
-
-    fake = SimpleNamespace(server_of=lambda name: {"iopsdeskdb": "US400CND"}.get(name))
-    monkeypatch.setattr(monitor_mod, "get_as400_servers", lambda: fake)
-
-    assert lpar_of("iopsdeskdb") == "US400CND"
-    # 真实模式/无法识别时原样保留，不能把值抹成空
+def test_lpar_name_passes_through():
+    assert lpar_of("US400CND") == "US400CND"
+    # 无法识别或空值时原样保留，不能把值抹成空
     assert lpar_of("QEOLIB") == "QEOLIB"
     assert lpar_of(None) is None
 
 
-def test_lpar_normalisation_applies_to_every_type(monkeypatch):
-    import app.api.v1.monitor as monitor_mod
-
-    fake = SimpleNamespace(server_of=lambda name: {"iopsdeskdb": "US400CND"}.get(name))
-    monkeypatch.setattr(monitor_mod, "get_as400_servers", lambda: fake)
-
-    record = {"id": 1, "serverName": "iopsdeskdb", "sysStatus": "UP"}
+def test_lpar_passes_through_for_every_type():
+    record = {"id": 1, "serverName": "US400CND", "sysStatus": "UP"}
     assert _format_records([record])[0]["serverName"] == "US400CND"
 
 

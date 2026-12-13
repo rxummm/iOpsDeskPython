@@ -9,9 +9,8 @@ import time as time_mod
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
 from app.db.engines import get_control_engine
+from app.db.sql import text
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +30,15 @@ def revoke(jti: Optional[str], expiration: Optional[datetime]) -> None:
         return
     until_ms = min(until_ms, now_ms + MAX_RETENTION_MS)
     until_dt = datetime.fromtimestamp(until_ms / 1000, tz=timezone.utc).replace(tzinfo=None)
+    # Db2 的 MERGE：SET 里目标列不能带别名，源列用别名区分
     sql = (
-        "INSERT INTO REVOKED_TOKEN (JTI, EXPIRES_AT) VALUES (:jti, :expires) "
-        "ON DUPLICATE KEY UPDATE EXPIRES_AT = GREATEST(EXPIRES_AT, :expires)"
+        "MERGE INTO REVOKED_TOKEN "
+        "USING (VALUES (:jti, :expires)) S (S_JTI, S_EXPIRES_AT) "
+        "ON JTI = S.S_JTI "
+        "WHEN MATCHED THEN UPDATE SET EXPIRES_AT = CASE "
+        "    WHEN S.S_EXPIRES_AT > EXPIRES_AT THEN S.S_EXPIRES_AT ELSE EXPIRES_AT END "
+        "WHEN NOT MATCHED THEN INSERT (JTI, EXPIRES_AT) "
+        "    VALUES (S.S_JTI, S.S_EXPIRES_AT)"
     )
     with get_control_engine().begin() as conn:
         conn.execute(text(sql), {"jti": jti, "expires": until_dt})
@@ -42,9 +47,9 @@ def revoke(jti: Optional[str], expiration: Optional[datetime]) -> None:
 def is_revoked(jti: Optional[str]) -> bool:
     if not jti or not jti.strip():
         return False
-    sql = "SELECT COUNT(*) FROM REVOKED_TOKEN WHERE JTI = :jti AND EXPIRES_AT > NOW(3)"
+    sql = "SELECT COUNT(*) FROM REVOKED_TOKEN WHERE JTI = :jti AND EXPIRES_AT > :now"
     with get_control_engine().connect() as conn:
-        count = conn.execute(text(sql), {"jti": jti}).scalar()
+        count = conn.execute(text(sql), {"jti": jti, "now": _now_utc_naive()}).scalar()
     return bool(count and count > 0)
 
 

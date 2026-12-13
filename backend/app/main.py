@@ -68,18 +68,20 @@ _REQUIRED_CONTROL_TABLES = (
     "LOGIN_ATTEMPT", "USER_TOKEN_VERSION", "REVOKED_TOKEN", "ERROR_CODE", "AUDIT_LOG",
 )
 _REQUIRED_BUSINESS_TABLES = (
-    "MENU_PERMISSION", "ACCESS_GRANT", "ACCESS_APPROVER", "FAKE_USER", "FAKE_USER_GROUP",
+    "MENU_PERMISSION", "ACCESS_GRANT", "ACCESS_APPROVER",
     "ORDERS", "INVENTORY", "STOCK_LOCATION", "NOTIFICATION",
 )
 
 
 def _table_names(engine) -> set[str]:
-    from sqlalchemy import text
+    """库里的表名（Db2 for i：QSYS2.SYSTABLES）。"""
+    from app.db.sql import text
 
     with engine.connect() as conn:
-        rows = conn.execute(text(
-            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
-        )).fetchall()
+        rows = conn.execute(
+            text("SELECT TABLE_NAME FROM QSYS2.SYSTABLES WHERE TABLE_SCHEMA = :schema"),
+            {"schema": engine.library},
+        ).fetchall()
     return {str(row[0]).upper() for row in rows}
 
 
@@ -105,14 +107,31 @@ def _log_dependency_status() -> None:
 
     try:
         servers = get_as400_servers()
-        database = servers.database_of(servers.get_default_server())
-        present = _table_names(get_business_engine(database))
+        server = servers.get_default_server()
+        present = _table_names(get_business_engine(server))
     except Exception as exc:
-        logger.error("启动自检：默认业务库不可用（%s）", exc)
+        logger.error("启动自检：默认 LPAR 的业务库不可用（%s）", exc)
         return
     missing = [name for name in _REQUIRED_BUSINESS_TABLES if name not in present]
     if missing:
-        logger.warning("启动自检：业务库 %s 缺少表 %s", database, ", ".join(missing))
+        logger.warning("启动自检：LPAR %s 的库 %s 缺少表 %s",
+                       server, servers.library_of(server), ", ".join(missing))
+
+
+def _log_db_config() -> None:
+    """数据源自检：全部走 Db2 for i。缺库账号或主机名时立刻在日志里说清楚。"""
+    from app.db.as400_servers import get_as400_servers
+
+    servers = get_as400_servers()
+    logger.info(
+        "数据源：Db2 for i；LPAR=%s；业务库=%s；控制库=%s@%s",
+        ",".join(servers.servers()), servers.library,
+        servers.control_schema(), servers.control_server(),
+    )
+    if not (settings.ibmi_db_user or "").strip():
+        logger.error("未配置 IBMI_DB_USER：所有数据访问都会失败")
+    if servers.missing_hosts:
+        logger.error("未配置 AS400_SERVER_HOSTS 的 LPAR：%s", ", ".join(servers.missing_hosts))
 
 
 # ---------------------------------------------------------------- 后台任务
@@ -192,6 +211,7 @@ def _on_startup() -> None:
         logger.warning("错误码文案热加载失败，使用默认文案: %s", exc)
 
     _log_dependency_status()
+    _log_db_config()
 
     stop = threading.Event()
     _stop_events.append(stop)

@@ -4,9 +4,8 @@ from enum import Enum
 
 from fastapi import status
 
-from app.core.config import get_settings
 from app.db.engines import get_control_engine
-from sqlalchemy import text as sa_text
+from app.db.sql import text as sa_text
 
 
 class ErrorCode(str, Enum):
@@ -92,9 +91,6 @@ class ErrorCodeRegistry:
         self._messages: dict[int, str] = {}
 
     def reload(self) -> None:
-        settings = get_settings()
-        if settings.control_db_type != "mysql":
-            return
         try:
             engine = get_control_engine()
             with engine.connect() as conn:

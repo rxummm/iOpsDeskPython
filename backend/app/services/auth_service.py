@@ -9,13 +9,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
 from app.core.config import get_settings
 from app.core.errors import BusinessException, ErrorCode
 from app.core.text import upper_or_empty
+from app.db import ibmi_odbc
 from app.db.as400_servers import get_as400_servers
 from app.db.server_context import run_with as run_with_server
+from app.db.sql import text
 from app.repo.business import current_business_conn
 from app.security.jwt import get_jwt_provider
 from app.security.login_user import LoginUser
@@ -51,7 +51,6 @@ class AuthService:
         self.token_revocation = get_token_revocation_service()
         self.token_version = get_token_version_service()
         self.access_evaluator = get_access_evaluator()
-        self.fake_mode = get_settings().fake_mode
 
     def login(self, username: str, password: str, server: Optional[str]) -> TokenVO:
         # 用户名统一大写后再参与「锁定查询 / 计数 / 密码校验」
@@ -112,34 +111,17 @@ class AuthService:
         if not user:
             return False
         target = self.servers.normalize(server)
-        if self.fake_mode:
-            # 模拟阶段也要校验「启用」状态（FAKE_USER.ENABLED，见 C14 迁移）
-            return self._with_server(target, lambda: self._count_fake_user_enabled(user))
-        # 真实 AS400：QSYS2.USER_INFO.STATUS
-        return self._with_server(target, lambda: self._query_real_status(user))
+        # 简名启用状态来自目标 LPAR 的 QSYS2.USER_INFO
+        return self._with_server(target, lambda: self._profile_enabled(user))
 
-    # 模拟阶段查询：FAKE_USER 表（ENABLED=1）
-    def _count_fake_user_enabled(self, user: str):
+    def _profile_enabled(self, user: str) -> bool:
         sql = (
-            "SELECT COUNT(*) FROM FAKE_USER WHERE UPPER(USERNAME) = :username AND ENABLED = 1"
+            "SELECT COUNT(*) FROM QSYS2.USER_INFO "
+            "WHERE UPPER(AUTHORIZATION_NAME) = :username AND STATUS = '*ENABLED'"
         )
         with current_business_conn() as conn:
             matched = conn.execute(text(sql), {"username": user}).scalar()
         return bool(matched and matched > 0)
-
-    # 真实 AS400 状态查询
-    def _query_real_status(self, user: str) -> bool:
-        try:
-            sql = (
-                "SELECT STATUS FROM QSYS2.USER_INFO WHERE UPPER(AUTHORIZATION_NAME) = :username"
-            )
-            with current_business_conn() as conn:
-                rows = conn.execute(text(sql), {"username": user}).fetchall()
-            return bool(rows) and rows[0][0] is not None \
-                and str(rows[0][0]).strip().upper() == "*ENABLED"
-        except Exception as exc:
-            logger.warning("查询用户 %s 状态失败: %s", user, exc)
-            return False
 
     def _build_tokens(self, raw_username: str, server: str, login_server: str) -> TokenVO:
         user = upper_or_empty(raw_username)
@@ -152,25 +134,10 @@ class AuthService:
         return TokenVO(access_token=access, refresh_token=refresh, expires_in=expires_in)
 
     def _validate_signon(self, username: str, password: str, server: str) -> bool:
+        # 口令只有 IBM i 能判定：用户自己的简名 + 口令向目标 LPAR 发起连接
         if not username or not password:
             return False
-        if self.fake_mode:
-            # 模拟阶段：只查目标 LPAR 库的 FAKE_USER 表
-            sql = (
-                "SELECT COUNT(*) FROM FAKE_USER "
-                "WHERE UPPER(USERNAME) = :username AND PASSWORD = :password AND ENABLED = 1"
-            )
-            matched = self._with_server(
-                server,
-                lambda: self._run_count(sql, {"username": username, "password": password}),
-            )
-            return bool(matched and matched > 0)
-        # 真实 AS400 用 JTOpen validateSignon（当前阶段不实现）
-        raise NotImplementedError("真实 AS400 登录校验尚未接入，请保持 fake-mode=true")
-
-    def _run_count(self, sql: str, params: dict) -> int:
-        with current_business_conn() as conn:
-            return conn.execute(text(sql), params).scalar() or 0
+        return ibmi_odbc.validate_password(server, username, password)
 
     def _with_server(self, server: str, action):
         return run_with_server(server, action)

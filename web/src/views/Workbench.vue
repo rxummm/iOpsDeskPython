@@ -31,7 +31,7 @@
           </el-table-column>
           <el-table-column :label="t('dashboard.environment')" width="110">
             <template #default>
-              <el-tag type="warning" size="small">{{ t('header.mock') }}</el-tag>
+              <el-tag type="success" size="small">IBM i</el-tag>
             </template>
           </el-table-column>
         </el-table>
@@ -104,10 +104,8 @@ async function load() {
     const data = res?.data || {}
     servers.value = (data.servers || []).map((name) => ({
       name,
-      // fake-mode 下每个逻辑 LPAR 对应一个 MySQL 库；真实 IBM i 下没有“库别名”，只显示平台
-      database: data.fakeMode
-        ? (name === 'US400CND' ? 'iopsdeskdb' : `iopsdesk_${name.toLowerCase()}`)
-        : 'Db2 for i',
+      // 每台 LPAR 各自一个 Db2 for i 库，页面只显示平台
+      database: 'Db2 for i',
       current: name === data.current,
     }))
   } catch (error) {

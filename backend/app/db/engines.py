@@ -1,63 +1,23 @@
-"""SQLAlchemy 引擎工厂：1 个控制库 + 按 LPAR 延迟创建的 4 个业务库。
+"""引擎工厂：控制库固定在默认 LPAR，业务库按当前 LPAR 路由。
 
-控制库永远固定（CONTROL_DATABASE），业务库按当前请求路由的 server 选择，
-对齐 Java 的 RoutingDataSource + 多数据源配置。
+控制库与业务库都在 Db2 for i 上，通过 ODBC 连接（见 app/db/db2.py）。
+调用形状保持 `engine.connect()` / `engine.begin()`，仓库层不必跟着改。
 """
 
-import threading
-from functools import lru_cache
-
-from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
-
-from app.core.config import get_settings
-
-_lock = threading.Lock()
-_business_engines: dict[str, Engine] = {}
+from app.db import db2
+from app.db.as400_servers import get_as400_servers
 
 
-def _url(database: str) -> str:
-    settings = get_settings()
-    params = settings.mysql_params.lstrip("?").strip() or "charset=utf8mb4"
-    return (
-        f"mysql+pymysql://{settings.mysql_username}:{settings.mysql_password}"
-        f"@{settings.mysql_host}:{settings.mysql_port}/{database}?{params}"
-    )
+def get_control_engine() -> db2.Engine:
+    servers = get_as400_servers()
+    return db2.Engine(servers.control_server(), servers.control_schema())
 
 
-@lru_cache(maxsize=1)
-def get_control_engine() -> Engine:
-    """控制库引擎（iopsdeskdb）：LOGIN_ATTEMPT / USER_TOKEN_VERSION / REVOKED_TOKEN / ERROR_CODE。"""
-    settings = get_settings()
-    return create_engine(
-        _url(settings.mysql_control_database),
-        pool_pre_ping=True,
-        pool_recycle=1800,
-        pool_size=5,
-        max_overflow=10,
-    )
-
-
-def get_business_engine(database: str) -> Engine:
-    """按库名取业务引擎，首次访问才创建连接池。"""
-    with _lock:
-        engine = _business_engines.get(database)
-        if engine is None:
-            engine = create_engine(
-                _url(database),
-                pool_pre_ping=True,
-                pool_recycle=1800,
-                pool_size=5,
-                max_overflow=10,
-            )
-            _business_engines[database] = engine
-        return engine
+def get_business_engine(server: str) -> db2.Engine:
+    """按 LPAR 取业务引擎（同一个 LPAR 共用一个连接池）。"""
+    return db2.Engine(server)
 
 
 def dispose_all() -> None:
-    """应用关闭时释放全部连接池。"""
-    with _lock:
-        for engine in _business_engines.values():
-            engine.dispose()
-        _business_engines.clear()
-    get_control_engine.cache_clear()
+    """应用关闭时释放全部连接。"""
+    db2.dispose()

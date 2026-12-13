@@ -12,8 +12,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "uvicorn[standard]>=0.55.0",
-    "sqlalchemy>=2.0.36",
-    "pymysql>=1.1.1",
+    # Db2 for i 驱动 pyodbc 由 IBM i 的 yum 包提供（python3-pyodbc），不走 pip
     "pyjwt>=2.10.1",
     "cachetools>=5.5.0",
     "openpyxl>=3.1",

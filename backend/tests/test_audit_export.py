@@ -18,12 +18,12 @@ class _FakeAuditService:
     def query_for_export(self, **kwargs):
         self.query_kwargs = kwargs
         return [
-            {"id": 1, "trace_id": "TRACE-1", "username": "alice", "action": "LOGIN",
+            {"id": 1, "trace_id": "TRACE-1", "username": "alice", "audit_action": "LOGIN",
              "target": "auth", "server": "US400CND", "ip": "10.0.0.1",
-             "result": "SUCCESS", "detail": None, "create_time": "2026-12-02 10:00:00"},
-            {"id": 2, "trace_id": "", "username": "bob", "action": "ORDER_CREATE",
+             "audit_result": "SUCCESS", "detail": None, "create_time": "2026-12-02 10:00:00"},
+            {"id": 2, "trace_id": "", "username": "bob", "audit_action": "ORDER_CREATE",
              "target": "orders", "server": "", "ip": "",
-             "result": "FAILED", "detail": "金额非法", "create_time": "2026-12-02 11:30:00"},
+             "audit_result": "FAILED", "detail": "金额非法", "create_time": "2026-12-02 11:30:00"},
         ]
 
     def log_request(self, request, action, **kwargs):
@@ -122,6 +122,9 @@ class TestAuditExport:
         def guard(request, key):
             called["key"] = key
 
+        service = _FakeAuditService()
+        service.query_for_export = lambda **kw: []
+        monkeypatch.setattr(admin_mod, "get_audit_service", lambda: service)
         monkeypatch.setattr(admin_mod, "require_can_use", guard)
         admin_mod.export_audit_logs(_FakeRequest())
         assert called["key"] == "SYSTEM"

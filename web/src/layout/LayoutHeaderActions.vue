@@ -11,10 +11,6 @@
     >
       <el-option v-for="server in serverStore.servers" :key="server" :label="server" :value="server" />
     </el-select>
-    <el-tooltip v-if="serverStore.fakeMode" :content="t('header.mock')" placement="bottom">
-      <el-tag type="warning" size="small" effect="plain">{{ t('header.mock') }}</el-tag>
-    </el-tooltip>
-
     <el-tooltip :content="t('header.refresh')" placement="bottom">
       <button type="button" class="header-action-btn" :aria-label="t('header.refresh')" @click="refreshCurrent">
         <el-icon :size="16"><Refresh /></el-icon>

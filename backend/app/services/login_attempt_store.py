@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
 from app.core.text import upper_or_empty
 from app.db.engines import get_control_engine
+from app.db.sql import text
 
 MAX_FAILURES = 5
 LOCK_MINUTES = 15

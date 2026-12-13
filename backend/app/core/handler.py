@@ -11,8 +11,8 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 
+from app.db.db2 import DatabaseError
 from app.core.errors import (
     BusinessException,
     DEFAULT_MESSAGES,
@@ -59,8 +59,8 @@ def register_exception_handlers(app: FastAPI) -> None:
             },
         )
 
-    @app.exception_handler(SQLAlchemyError)
-    async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
+    @app.exception_handler(DatabaseError)
+    async def database_exception_handler(request: Request, exc: DatabaseError):
         logger.error("数据库异常 trace_id=%s: %s", _trace_id_of(request), exc, exc_info=True)
         return JSONResponse(
             status_code=500,

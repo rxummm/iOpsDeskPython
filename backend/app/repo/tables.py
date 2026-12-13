@@ -1,16 +1,14 @@
-"""业务库表访问：MENU_PERMISSION / ACCESS_GRANT / FAKE_USER（对齐低层 Mapper）。
+"""业务表访问：MENU_PERMISSION / ACCESS_GRANT（对齐低层 Mapper）。
 
-所有查询都基于「当前 ServerContextHolder 路由的业务数据源」。
+所有查询都基于「当前 LPAR 路由的业务库（Db2 for i）」。
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import text
-
-from app.core.config import get_settings
 from app.core.text import upper, upper_list
+from app.db.sql import text
 from app.repo.business import current_business_conn
 
 
@@ -45,7 +43,7 @@ class MenuPermission:
 def select_all_menus() -> list[MenuPermission]:
     """全量菜单，按 sort_order 升序。结果带 server 前缀缓存。"""
     sql = (
-        "SELECT MENU_KEY, MENU_NAME, ZONE, PARENT_KEY, MENU_TYPE, ROUTE_NAME, PATH, ICON, "
+        "SELECT MENU_KEY, MENU_NAME, ZONE_CODE, PARENT_KEY, MENU_TYPE, ROUTE_NAME, ROUTE_PATH, ICON, "
         "SORT_ORDER, ENABLED, VISIBLE, OWNER_GROUP FROM MENU_PERMISSION ORDER BY SORT_ORDER ASC"
     )
     with current_business_conn() as conn:
@@ -78,7 +76,7 @@ def find_menu_by_key(menu_key: str) -> Optional[MenuPermission]:
     if not key:
         return None
     sql = (
-        "SELECT MENU_KEY, MENU_NAME, ZONE, PARENT_KEY, MENU_TYPE, ROUTE_NAME, PATH, ICON, "
+        "SELECT MENU_KEY, MENU_NAME, ZONE_CODE, PARENT_KEY, MENU_TYPE, ROUTE_NAME, ROUTE_PATH, ICON, "
         "SORT_ORDER, ENABLED, VISIBLE, OWNER_GROUP FROM MENU_PERMISSION WHERE UPPER(MENU_KEY) = :key"
     )
     with current_business_conn() as conn:
@@ -106,7 +104,7 @@ def list_menu_admin() -> list[dict]:
     """管理端菜单全量：对齐 MenuAdminVO 字段（含 OWNER_GROUP / COMPONENT）。"""
     sql = (
         "SELECT MENU_KEY, MENU_NAME, SORT_ORDER, PARENT_KEY, MENU_TYPE, ROUTE_NAME, ICON, "
-        "ENABLED, VISIBLE, PATH, COMPONENT, ZONE, OWNER_GROUP FROM MENU_PERMISSION "
+        "ENABLED, VISIBLE, ROUTE_PATH, COMPONENT, ZONE_CODE, OWNER_GROUP FROM MENU_PERMISSION "
         "ORDER BY SORT_ORDER ASC"
     )
     with current_business_conn() as conn:
@@ -141,7 +139,7 @@ def insert_menu(menu: dict, conflist: list[str]) -> None:
         raise ValueError(f"父菜单 {parent} 不存在")
     sql = (
         "INSERT INTO MENU_PERMISSION (MENU_KEY, MENU_NAME, SORT_ORDER, PARENT_KEY, MENU_TYPE, "
-        "ROUTE_NAME, ICON, ENABLED, VISIBLE, PATH, COMPONENT, ZONE, OWNER_GROUP) "
+        "ROUTE_NAME, ICON, ENABLED, VISIBLE, ROUTE_PATH, COMPONENT, ZONE_CODE, OWNER_GROUP) "
         "VALUES (:menu_key, :menu_name, :sort_order, :parent_key, :menu_type, :route_name, "
         ":icon, :enabled, :visible, :path, :component, :zone, :owner_group)"
     )
@@ -168,8 +166,8 @@ def update_menu(menu_key: str, menu: dict) -> bool:
     sql = (
         "UPDATE MENU_PERMISSION SET MENU_NAME = :menu_name, SORT_ORDER = :sort_order, "
         "PARENT_KEY = :parent_key, MENU_TYPE = :menu_type, ROUTE_NAME = :route_name, "
-        "ICON = :icon, ENABLED = :enabled, VISIBLE = :visible, PATH = :path, "
-        "COMPONENT = :component, ZONE = :zone, OWNER_GROUP = :owner_group "
+        "ICON = :icon, ENABLED = :enabled, VISIBLE = :visible, ROUTE_PATH = :path, "
+        "COMPONENT = :component, ZONE_CODE = :zone, OWNER_GROUP = :owner_group "
         "WHERE UPPER(MENU_KEY) = :menu_key"
     )
     params = {
@@ -265,7 +263,7 @@ def active_grants_for_user(username: str, groups: list[str]) -> list[AccessGrant
         condition += f" OR (SUBJECT_TYPE = 'GROUP' AND UPPER(SUBJECT_ID) IN ({grouped}))"
 
     sql = (
-        "SELECT ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, SOURCE, STATUS, "
+        "SELECT ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, GRANT_SOURCE, STATUS, "
         "EFFECTIVE_FROM, EXPIRE_AT FROM ACCESS_GRANT "
         f"WHERE ({condition}) AND {_active_filter_clause(now)}"
     )
@@ -289,10 +287,10 @@ def active_admin_grants(username: str) -> list[AccessGrant]:
     user = upper(username) or ""
     now = _now_utc_naive()
     sql = (
-        "SELECT ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, SOURCE, STATUS, "
+        "SELECT ID, SUBJECT_TYPE, SUBJECT_ID, MENU_KEY, CAP, GRANT_SOURCE, STATUS, "
         "EFFECTIVE_FROM, EXPIRE_AT FROM ACCESS_GRANT "
         "WHERE SUBJECT_TYPE = 'USER' AND UPPER(SUBJECT_ID) = :username AND MENU_KEY = '*' "
-        "AND UPPER(SOURCE) = 'ADMIN' AND "
+        "AND UPPER(GRANT_SOURCE) = 'ADMIN' AND "
         f"{_active_filter_clause(now)}"
     )
     params = {"username": user, "now": now}

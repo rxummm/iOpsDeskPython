@@ -5,10 +5,11 @@
 
 ## 1. 数据源拓扑（已确认）
 
-- 1 个控制库：`iopsdeskdb`（全局表：login_attempt / user_token_version / revoked_token / error_code）
-- 4 台 LPAR 业务库（fake_mode）：`US400CND→iopsdeskdb`、`US400CNA→iopsdesk_us400cna`、`US400HK→iopsdesk_us400hk`、`US400HKD→iopsdesk_us400hkd`
-- 账号密码：root / root，MySQL 在 127.0.0.1:3306
-- 所有业务库表结构完整可用，无需建表/迁移。列名全大写，值统一大写存储。
+> 2026-12 变更：数据源已从 MySQL 迁移到 IBM i 的 Db2 for i，本文第 1 节原内容仅作历史记录。
+- 控制表与业务表都在每台 LPAR 的本机 Db2 库（默认 `IOPSDESK`），经 IBM i Access ODBC（pyodbc）访问。
+- 4 台 LPAR 各自一个库；建表脚本见 `docs/sql/ibmi-iopsdesk-ddl.sql`。
+- 连库用应用专用 IBM i 简名（`IBMI_DB_USER`），登录口令由目标 LPAR 校验（`QSYGETPH` 等价实现）。
+- 列名全大写，值统一大写存储。
 
 ## 2. HTTP 信封契约（已确认）
 

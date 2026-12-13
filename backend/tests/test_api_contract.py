@@ -133,16 +133,13 @@ def test_notifications_list_contract(monkeypatch):
 def test_monitor_endpoints_contract(monkeypatch, kind):
     import app.api.v1.monitor as monitor_mod
 
-    fake_servers = SimpleNamespace(server_of=lambda name: {"iopsdeskdb": "US400CND"}.get(name))
-    monkeypatch.setattr(monitor_mod, "get_as400_servers", lambda: fake_servers)
-
     row = {key: None for key in MONITOR_KEYS[kind]}
     row["id"] = 1
-    row["serverName"] = "iopsdeskdb"
+    row["serverName"] = "US400CND"
     monkeypatch.setattr(monitor_mod.repo, f"query_monitor_{kind}", lambda: [row])
 
     body = getattr(monitor_mod, f"monitor_{kind}")(_Request())
 
     assert set(body) == ENVELOPE_KEYS
     assert set(body["data"][0]) == MONITOR_KEYS[kind]
-    assert body["data"][0]["serverName"] == "US400CND"
+    assert body["data"][0]["serverName"] == "US400CND"  # LPAR 名原样下发

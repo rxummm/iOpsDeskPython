@@ -456,11 +456,11 @@ def export_audit_logs(request: Request, username: str | None = None, action: str
             row.get("id"),
             row.get("trace_id") or "",
             row.get("username") or "",
-            row.get("action") or "",
+            row.get("audit_action") or "",
             row.get("target") or "",
             row.get("server") or "",
             row.get("ip") or "",
-            row.get("result") or "",
+            row.get("audit_result") or "",
             row.get("detail") or "",
             fmt_datetime(row.get("create_time")) or "",
         ])

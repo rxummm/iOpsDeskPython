@@ -22,29 +22,25 @@ class Settings(BaseSettings):
     log_file_max_bytes: int = 10 * 1024 * 1024
     log_file_backup_count: int = 5
 
-    # 模拟模式：true = 用 MySQL 伪造 4 台 AS400 服务器；false = 真实 AS400
-    fake_mode: bool = True
+    # ---------- IBM i / Db2（全部数据都走 Db2 for i，无 MySQL） ----------
+    # 驱动由 yum 安装：yum install ibm-iaccess python3-pyodbc
+    ibmi_odbc_driver: str = "IBM i Access ODBC Driver"
+    ibmi_odbc_database: str = "*LOCAL"
+    ibmi_odbc_timeout: int = 10
+    # 应用连库用的 IBM i 简名：需要对各 LPAR 的库有读写权限
+    ibmi_db_user: str = ""
+    ibmi_db_password: str = ""
+    # 业务表所在的库（每台 LPAR 同名）；控制表库默认同它
+    ibmi_library: str = "IOPSDESK"
+    control_library: str = ""
 
-    # 控制库方言（仅 MySQL 当前支持；db2 预留）
-    control_db_type: str = "mysql"
-
-    # MySQL 公共参数（控制库 + 4 台 LPAR 业务库共用同一 MySQL 实例）
-    mysql_host: str = "127.0.0.1"
-    mysql_port: int = 3306
-    mysql_username: str = "root"
-    mysql_password: str = "root"
-    mysql_control_database: str = "iopsdeskdb"
-    mysql_params: str = ""
-
-    # AS400 服务器逻辑配置
+    # LPAR 列表与连接信息
     as400_default_server: str = "US400CND"
     as400_servers: str = "US400CND,US400CNA,US400HK,US400HKD"
-    # 仅 fake_mode 使用：逻辑 server 名 -> 本地 MySQL 库名
-    as400_server_databases: str = (
-        "US400CND=iopsdeskdb,US400CNA=iopsdesk_us400cna,"
-        "US400HK=iopsdesk_us400hk,US400HKD=iopsdesk_us400hkd"
-    )
+    # 每台 LPAR 的主机名或 IP：server=host，逗号分隔
     as400_server_hosts: str = ""
+    # 每台 LPAR 的关系数据库名（RDB）：server=rdb；不写则用 IBMI_ODBC_DATABASE
+    as400_server_rdb: str = ""
     as400_host: str = "localhost"
 
     # JWT

@@ -22,13 +22,12 @@ def _cookie_secure() -> bool:
     return get_settings().cookie_secure
 
 
-def _server_vo(current: str, login_server: str | None, servers, fake_mode: bool, can_switch: bool) -> dict:
+def _server_vo(current: str, login_server: str | None, servers, can_switch: bool) -> dict:
     return {
         "current": current,
         "loginServer": login_server,
         "servers": servers,
         "switchable": servers,
-        "fakeMode": fake_mode,
         "canSwitch": can_switch,
     }
 
@@ -55,7 +54,7 @@ def options():
     return {
         "code": 0,
         "message": "success",
-        "data": _server_vo(default_server, None, all_servers, servers.is_fake_mode(), False),
+        "data": _server_vo(default_server, None, all_servers, False),
     }
 
 
@@ -69,8 +68,7 @@ def current(request: Request):
     return {
         "code": 0,
         "message": "success",
-        "data": _server_vo(current_server, login_server, servers.servers(),
-                          servers.is_fake_mode(), can_switch),
+        "data": _server_vo(current_server, login_server, servers.servers(), can_switch),
     }
 
 
@@ -108,5 +106,5 @@ def switch_server(dto: ServerSwitchDTO, request: Request, response: Response):
     return {
         "code": 0,
         "message": "success",
-        "data": _server_vo(target, login_server, servers.servers(), servers.is_fake_mode(), True),
+        "data": _server_vo(target, login_server, servers.servers(), True),
     }

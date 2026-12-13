@@ -105,10 +105,10 @@
     "perfLoadFailed": "Failed to load performance monitor",
     "msgLoadFailed": "Failed to load message queues",
     "sysLoadFailed": "Failed to load system status",
-    "jobHint": "Data currently comes from MySQL mock tables; switching AS400 servers loads that server's data. It will read QSYS2 job tables later.",
-    "perfHint": "Metrics are mocked by MySQL; AS400 system metrics (QSYS2.SYSTEM_STATUS etc.) will be collected later.",
-    "msgHint": "Message queues are mocked by MySQL; AS400 queues (QSYS2.MESSAGE_QUEUE_INFO etc.) will be read later.",
-    "sysHint": "System status is mocked by MySQL; AS400 status tables and the HTTP health probe will be used later.",
+    "jobHint": "Data comes from the MONITOR_JOB sample table in this LPAR's library; switching AS400 servers loads that server's data.",
+    "perfHint": "Metrics come from the MONITOR_PERF sample table; they can later be collected from QSYS2 system metrics.",
+    "msgHint": "Message queue rows come from the MONITOR_MSG sample table; they can later be read from QSYS2.MESSAGE_QUEUE_INFO.",
+    "sysHint": "System status comes from the MONITOR_SYS sample table, together with the HTTP health probe.",
     "col": {
       "server": "Server",
       "jobName": "Job",
@@ -327,7 +327,7 @@
   },
   "home": {
     "welcomeTitle": "Welcome to iOpsDesk",
-    "welcomeDesc": "iOpsDesk is a demo system for orders, inventory and AS400 operations. MySQL currently simulates four AS400 servers, so you can try the full flow without an IBM i.",
+    "welcomeDesc": "iOpsDesk is a system for orders, inventory and IBM i operations. Sign in with an IBM i short name and password; data comes from each LPAR's Db2 for i library.",
     "enterWorkbench": "Go to Workbench",
     "publicLinks": "Public Links",
     "help": "Help",
