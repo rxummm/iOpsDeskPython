@@ -10,7 +10,7 @@
 ## 0. 先读这一节：当前版本的能力边界
 
 数据全部存放在 IBM i 的 Db2 库里，经 IBM i Access ODBC 驱动访问。
-没有 MySQL，也没有“模拟数据”开关。
+数据源只有 Db2 for i，没有“模拟数据”开关。
 
 | 项目 | 当前状态 | 部署影响 |
 | --- | --- | --- |
@@ -150,7 +150,7 @@ cd /home/iopsdesk/backend
 grep -nE '替换|example\.com|localhost' .env
 
 # 2. 配置能加载，JWT 校验通过
-python -c "from app.core.config import settings; print(settings.app_port, settings.fake_mode, settings.jwt_active_kid)"
+python -c "from app.core.config import get_settings; s=get_settings(); print(s.app_port, s.jwt_active_kid)"
 
 # 3. 权限与属主
 ls -l .env            # 应为 -rw------- IOPSDESK
@@ -489,22 +489,22 @@ python -m pip install --upgrade pip setuptools wheel
 pip install -r requirements.txt
 ```
 
-**PASE 注意：`uvicorn[standard]` 的附加包**
+**PASE 注意：uvicorn 只装纯 Python 版**
 
-`uvicorn[standard]` 会拉 `uvloop`、`httptools` 等 C 扩展。这些包在 IBM i PASE 上可能没有预编译 wheel，编译也会失败。
-
-处理顺序：
-
-1. 先按 `requirements.txt` 安装。
-2. 如果失败点是 `uvloop` / `httptools`，改用纯 Python 版 uvicorn。
+`pyproject.toml` 已声明 `uvicorn`（不带 `[standard]`），不会再拉取 `uvloop`、`httptools` 等 C 扩展。
+如果现场 `requirements.txt` 里仍出现 `uvicorn[standard]` 的附加包，说明导出的是旧依赖，重新在开发机执行：
 
 ```bash
-pip install --no-deps uvicorn
-# 再补齐 uvicorn 的纯 Python 依赖
-pip install click h11
+uv export --no-dev --no-emit-project -o requirements.txt
 ```
 
 `uvicorn` 不带 `[standard]` 也能正常运行，只是没有 uvloop 加速。对本项目的并发量足够。
+
+**PASE 注意：带原生扩展的依赖**
+
+- `pydantic-core`（pydantic v2 的底层）是 Rust 扩展。若 pip 在 IBM i 上找不到匹配 wheel，会尝试源码编译，需要 Rust 工具链；优先使用 IBM i OSS 仓库提供的预编译包。
+- `reportlab` 的 C 加速是可选的，缺失时会退回纯 Python 实现，不影响 PDF 导出。
+- 安装失败时先看日志里具体是哪个包，再决定装编译工具链还是换 yum 包；不要用 `--no-deps` 跳过。
 
 验证依赖：
 
@@ -1231,11 +1231,11 @@ mv /home/iopsdesk/web/dist.bak.$STAMP /home/iopsdesk/web/dist
 
 行为：
 
-1. 后台线程按周期读取各 LPAR 的 `monitor_*` 表。
-2. 超阈值后，把通知写入接收人**所在的每一台** LPAR 的 `notification` 表。
-3. 接收人为空时，投给各 LPAR 的管理员账号。
-4. 没有可投递对象时保留冷却位，下轮继续尝试。
-5. 同一告警在多个 LPAR 各有一份副本。在任意一台标记已读，其它 LPAR 的副本同步置为已读。
+1. 后台线程按周期逐台读取各 LPAR 的 `monitor_*` 表。
+2. 超阈值后，只写入**触发告警的那台 LPAR** 的 `notification` 表；接收人必须在该 LPAR 上存在且启用，否则跳过并写日志。
+3. 接收人为空时，投给该 LPAR 的管理员账号。
+4. 没有可投递对象时不占用冷却位，下轮继续尝试。
+5. 通知按 LPAR 分库，不跨库复制；在另一台 LPAR 登录看不到这台的告警，这是预期行为。
 
 运维动作：
 
@@ -1281,7 +1281,7 @@ mv /home/iopsdesk/web/dist.bak.$STAMP /home/iopsdesk/web/dist
 | 接口 502 | 后端未启动或端口不对 | `status.sh`、`netstat`、uvicorn 日志 |
 | 通知角标不动 | SSE 被代理缓冲 | 为 `/stream` 关闭 `proxy_buffering` |
 | 告警重复发 | 开了多个 worker | 改回 `--workers 1` |
-| 告警只在一台 LPAR 可见 | 接收人只在该 LPAR 有简名 | 检查各 LPAR 的 `QSYS2.USER_INFO`；或留空走管理员兜底 |
+| 告警只在一台 LPAR 可见 | 这是按 LPAR 隔离的预期行为 | 如需每台都收到，在每台 LPAR 上都配置该接收人简名；留空则走该机管理员兜底 |
 | 审批后仍 403 | 缓存未失效或连到旧进程 | 调 `permissions/reload`；确认监听 PID 是新进程 |
 | 导出 Excel 报错 | `openpyxl` 未安装 | 重新 `pip install -r requirements.txt` |
 | 上传导入 413 | nginx 请求体上限太小 | 调 `client_max_body_size` |
@@ -1292,7 +1292,7 @@ mv /home/iopsdesk/web/dist.bak.$STAMP /home/iopsdesk/web/dist
 
 1. 只对外开放 80/443。8880 只允许本机；ODBC 用到的 Db2 端口只允许内网。
 2. `.env` 权限 `600`，属主为应用账号。
-3. 禁止用 `root` 连接数据库。
+3. 禁止用 `QSECOFR` 连接数据库，使用最小权限的应用简名。
 4. `JWT_KEYS` 使用 32 字节随机值，至少保留两把用于轮换。
 5. 生产强制 HTTPS，`COOKIE_SECURE=true`。
 6. `CORS_ALLOWED_ORIGINS` 只写实际域名。

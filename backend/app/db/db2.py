@@ -127,6 +127,8 @@ class Cursor:
     def __init__(self, conn, raw):
         self._conn = conn
         self._raw = raw
+        # 连接上下文退出时会关闭游标；先把 rowcount 留住，调用方在 with 外读取才安全
+        self._rowcount: int | None = None
 
     def fetchall(self) -> list[Any]:
         return self._raw.fetchall()
@@ -144,6 +146,8 @@ class Cursor:
 
     @property
     def rowcount(self) -> int:
+        if self._rowcount is not None:
+            return self._rowcount
         return int(getattr(self._raw, "rowcount", 0) or 0)
 
     @property
@@ -158,6 +162,10 @@ class Cursor:
             raw.close()
 
     def close(self) -> None:
+        try:
+            self._rowcount = int(getattr(self._raw, "rowcount", 0) or 0)
+        except Exception:  # pragma: no cover
+            self._rowcount = 0
         try:
             self._raw.close()
         except Exception:  # pragma: no cover
@@ -184,7 +192,16 @@ class Connection:
             return False
         try:
             if exc_type is None:
-                self._conn.commit()
+                try:
+                    self._conn.commit()
+                except Exception:
+                    # 提交失败说明连接状态不可信：回滚并丢弃，绝不归还连接池
+                    self._failed = True
+                    try:
+                        self._conn.rollback()
+                    except Exception:  # pragma: no cover
+                        pass
+                    raise
             else:
                 self._failed = True
                 try:

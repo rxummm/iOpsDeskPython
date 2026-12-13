@@ -84,8 +84,10 @@ class AuthService:
         # 强制下线后，旧 refreshToken 也不能再换新令牌
         if not self.token_version.matches(claims.username, claims.token_version):
             raise BusinessException(ErrorCode.UNAUTHORIZED)
-        server = self.servers.normalize(
-            claims.server) if self.servers.contains(claims.server) else self.servers.get_default_server()
+        # token 里的 LPAR 必须仍在配置中；不能在刷新时静默换到默认 LPAR
+        if not self.servers.contains(claims.server):
+            raise BusinessException(ErrorCode.UNAUTHORIZED)
+        server = self.servers.normalize(claims.server)
         # 刷新时复检账号状态：禁用/删除后不能靠旧 refreshToken 续命
         if not self.exists_enabled(server, claims.username):
             raise BusinessException(ErrorCode.UNAUTHORIZED)

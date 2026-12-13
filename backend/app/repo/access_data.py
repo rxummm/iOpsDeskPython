@@ -534,7 +534,9 @@ def insert_approver(scope_type: str, scope_id: Optional[str], username: str,
     }
     with current_business_conn() as conn:
         result = conn.execute(text(sql), params)
-    return int(result.lastrowid or 0)
+        # lastrowid 会在连接上再开游标，必须在事务内读取
+        approver_id = int(result.lastrowid or 0)
+    return approver_id
 
 
 def delete_approver(approver_id: int) -> bool:

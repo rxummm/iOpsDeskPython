@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     log_file_max_bytes: int = 10 * 1024 * 1024
     log_file_backup_count: int = 5
 
-    # ---------- IBM i / Db2（全部数据都走 Db2 for i，无 MySQL） ----------
+    # ---------- IBM i / Db2（全部数据都走 Db2 for i） ----------
     # 驱动由 yum 安装：yum install ibm-iaccess python3-pyodbc
     ibmi_odbc_driver: str = "IBM i Access ODBC Driver"
     ibmi_odbc_database: str = "*LOCAL"

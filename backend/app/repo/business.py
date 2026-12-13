@@ -1,6 +1,6 @@
 """业务数据源访问：按当前 LPAR 路由到该机本机 Db2 库。
 
-数据全部来自 IBM i，不存在 MySQL 或其他模拟库分支。
+数据全部来自 IBM i 的 Db2。
 """
 
 from contextlib import contextmanager

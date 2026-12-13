@@ -1,7 +1,7 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "iOpsDesk Python Backend —— AS400 运维平台（FastAPI + SQLAlchemy 双数据源）"
+description = "iOpsDesk Python Backend —— IBM i 运维平台（FastAPI + Db2 for i / pyodbc）"
 readme = "README.md"
 authors = [
     { name = "rxummm", email = "rxummm@gmail.com" }
@@ -11,7 +11,8 @@ dependencies = [
     "fastapi>=0.165.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
-    "uvicorn[standard]>=0.55.0",
+    # 纯 Python 版 uvicorn：IBM i PASE 上没有 uvloop/httptools 等 C 扩展的预编译 wheel
+    "uvicorn>=0.55.0",
     # Db2 for i 驱动 pyodbc 由 IBM i 的 yum 包提供（python3-pyodbc），不走 pip
     "pyjwt>=2.10.1",
     "cachetools>=5.5.0",
